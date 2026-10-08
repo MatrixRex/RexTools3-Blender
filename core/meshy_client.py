@@ -330,6 +330,29 @@ def get_retexture_task(api_key: str, task_id: str) -> dict:
     return _make_request(f"/retexture/{task_id}", api_key, method="GET")
 
 
+def create_remesh_task(
+    api_key: str,
+    model_uri: str,
+    topology: str = "quad",
+    target_polycount: int = 5000,
+    target_formats=("glb",)
+) -> str:
+    """Submit a Remesh (retopology) task. Meshy re-bakes the input's textures onto the new mesh. Returns task_id."""
+    payload = {
+        "model_url": model_uri,
+        "topology": topology,
+        "target_polycount": int(target_polycount),
+        "target_formats": list(target_formats),
+    }
+    res = _make_request("/remesh", api_key, method="POST", data=payload)
+    return res.get("result", "")
+
+
+def get_remesh_task(api_key: str, task_id: str) -> dict:
+    """Get the status and model_urls of a Remesh task."""
+    return _make_request(f"/remesh/{task_id}", api_key, method="GET")
+
+
 def download_file(url: str, destination_path: str, timeout: int = 120) -> str:
     """
     Download a remote file (GLB or texture) to local disk safely.

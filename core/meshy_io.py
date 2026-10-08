@@ -141,6 +141,101 @@ def _safe_import_fbx(filepath: str):
     return [o for o in bpy.context.scene.objects if o not in existing_objs]
 
 
+def _bbox_center_and_size(corners):
+    from mathutils import Vector
+    mn = Vector((min(c[0] for c in corners), min(c[1] for c in corners), min(c[2] for c in corners)))
+    mx = Vector((max(c[0] for c in corners), max(c[1] for c in corners), max(c[2] for c in corners)))
+    return (mn + mx) * 0.5, (mx - mn).length
+
+
+def _import_retopo_mesh(result_path: str, high_obj_name: str):
+    """
+    Import a retopologized model next to its high-poly source.
+    The source object is kept intact, renamed to '<name>_high' and hidden; the new mesh takes the
+    source's name, transform, parent and collections.
+    """
+    from mathutils import Matrix, Vector
+
+    if not os.path.isfile(result_path) or os.path.getsize(result_path) == 0:
+        raise FileNotFoundError(f"Result model file is empty or missing: {result_path}")
+
+    high = bpy.data.objects.get(high_obj_name)
+    if not high or high.type != 'MESH':
+        raise ValueError(f"Source mesh '{high_obj_name}' no longer exists.")
+
+    ext = os.path.splitext(result_path)[1].lower()
+    new_objs = _safe_import_fbx(result_path) if ext == '.fbx' else _safe_import_gltf(result_path)
+    meshes = [o for o in new_objs if o.type == 'MESH']
+    if not meshes:
+        raise ValueError(f"Model was imported ({ext.upper()}), but no mesh object was found.")
+
+    # Bake importer transforms (Y-up conversion, FBX unit scale, parent empties) into the mesh data
+    for o in meshes:
+        o.data.transform(o.matrix_world)
+        o.parent = None
+        o.matrix_world = Matrix.Identity(4)
+
+    new_mesh = meshes[0]
+    if len(meshes) > 1:
+        win = bpy.context.window_manager.windows[0]
+        with bpy.context.temp_override(window=win, screen=win.screen, active_object=new_mesh,
+                                       selected_editable_objects=meshes):
+            bpy.ops.object.join()
+
+    for o in new_objs:
+        if o.name in bpy.data.objects and o is not new_mesh and o.type != 'MESH':
+            bpy.data.objects.remove(o, do_unlink=True)
+
+    # Match the source's local bounds (the source was exported at the origin, Meshy may re-center it)
+    verts = new_mesh.data.vertices
+    if len(verts):
+        coords = [v.co for v in verts]
+        new_center, new_size = _bbox_center_and_size(coords)
+        src_center, src_size = _bbox_center_and_size([Vector(c) for c in high.bound_box])
+        scale = src_size / new_size if new_size > 1e-8 and src_size > 1e-8 else 1.0
+        if abs(1.0 - scale) < 0.02:
+            scale = 1.0
+        new_mesh.data.transform(
+            Matrix.Translation(src_center) @ Matrix.Scale(scale, 4) @ Matrix.Translation(-new_center)
+        )
+
+    # Rename: source -> <name>_high, retopo -> <name>
+    name = high.name
+    high.name = f"{name}_high"
+    if high.data.users == 1:
+        high.data.name = high.name
+    new_mesh.name = name
+    new_mesh.data.name = name
+
+    # Same parent, transform and collections as the source
+    new_mesh.parent = high.parent
+    new_mesh.parent_type = high.parent_type
+    if high.parent_bone:
+        new_mesh.parent_bone = high.parent_bone
+    new_mesh.matrix_parent_inverse = high.matrix_parent_inverse.copy()
+    new_mesh.matrix_basis = high.matrix_basis.copy()
+
+    src_collections = list(high.users_collection)
+    for col in src_collections:
+        if new_mesh.name not in col.objects:
+            col.link(new_mesh)
+    for col in list(new_mesh.users_collection):
+        if col not in src_collections:
+            col.unlink(new_mesh)
+
+    try:
+        high.hide_set(True)
+    except RuntimeError:  # not in the active view layer
+        high.hide_viewport = True
+    high.hide_render = True
+
+    bpy.ops.object.select_all(action='DESELECT')
+    new_mesh.select_set(True)
+    bpy.context.view_layer.objects.active = new_mesh
+    _set_material_shading()
+    return new_mesh
+
+
 def _replace_or_import_mesh(result_path: str, target_obj_name: str = "", replace_selected: bool = True):
     """
     Imports the generated GLB model from Meshy.

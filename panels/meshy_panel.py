@@ -146,7 +146,9 @@ class RexTools3MeshyPanel(Panel):
 
             for t in active_tasks:
                 row_t = box_proc.row(align=True)
-                icon_name = 'MESH_DATA' if t.get("task_type") == 'IMAGE_TO_MESH' else ('UV' if t.get("task_type") == 'UV_UNWRAP_ONLY' else 'MATERIAL_DATA')
+                icon_name = {
+                    'IMAGE_TO_MESH': 'MESH_DATA', 'UV_UNWRAP_ONLY': 'UV', 'REMESH': 'MOD_REMESH',
+                }.get(t.get("task_type"), 'MATERIAL_DATA')
                 t_title = t.get("title", "Task")
                 if len(t_title) > 13:
                     t_title = t_title[:11] + ".."
@@ -332,6 +334,49 @@ class RexTools3MeshyPanel(Panel):
                 "rextools3.meshy_retexture",
                 text=btn_text,
                 icon='MATERIAL_DATA'
+            )
+
+        # ===================================================================
+        # TAB 3: Retopo (Meshy Remesh, textures re-baked)
+        # ===================================================================
+        elif props.active_tab == 'RETOPO':
+            if is_tripo:
+                box_na = layout.box()
+                box_na.label(text="Retopo is available with Meshy only", icon='INFO')
+                return
+
+            active_obj = context.active_object
+            is_mesh = bool(active_obj and active_obj.type == 'MESH')
+
+            box_obj = layout.box()
+            if is_mesh:
+                face_count = len(active_obj.data.polygons)
+                box_obj.label(text=f"Source: {active_obj.name} ({face_count:,} faces)", icon='CHECKMARK')
+                if not active_obj.data.materials:
+                    box_obj.label(text="No material: result will be untextured", icon='ERROR')
+                box_obj.label(text=f"Kept hidden as '{active_obj.name}_high'", icon='HIDE_ON')
+            else:
+                box_obj.label(text="Select a Mesh Object in 3D View", icon='ERROR')
+
+            layout.separator(factor=0.3)
+
+            box_set = layout.box()
+            box_set.label(text="Retopo Settings:", icon='TOOL_SETTINGS')
+            col_set = box_set.column(align=True)
+            col_set.use_property_split = True
+            col_set.use_property_decorate = False
+            col_set.prop(props, "retopo_topology", text="Topology")
+            col_set.prop(props, "retopo_polycount", text="Polycount")
+
+            layout.separator(factor=0.5)
+
+            btn_col = layout.column()
+            btn_col.scale_y = 1.35
+            btn_col.enabled = is_mesh
+            btn_col.operator(
+                "rextools3.meshy_remesh",
+                text="+ Queue Retopo" if props.is_processing else "Retopo Mesh",
+                icon='MOD_REMESH'
             )
 
     def _draw_account(self, layout, context, props, prefs):

@@ -52,6 +52,14 @@ class TextureSpec:
     name: str = "model"
 
 
+@dataclass
+class RemeshSpec:
+    glb_path: str
+    topology: str = "quad"           # 'triangle' | 'quad'
+    polycount: int = 5000
+    name: str = "model"
+
+
 class AIProvider:
     key = ""
     label = ""
@@ -69,6 +77,9 @@ class AIProvider:
 
     def texture(self, session, spec: TextureSpec, cache_dir: str):
         raise NotImplementedError
+
+    def remesh(self, session, spec: RemeshSpec, cache_dir: str):
+        raise ProviderError(f"Retopology is not available with {self.label}.")
 
 
 _PROVIDERS = {}

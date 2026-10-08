@@ -13,7 +13,7 @@ from ..core.ai_queue import (
 )
 from ..core.meshy_io import _save_reference_image, _export_temp_glb
 from ..core.ai_provider import (
-    ProviderError, get_provider, ImageTo3DSpec, UnwrapSpec, TextureSpec,
+    ProviderError, get_provider, ImageTo3DSpec, UnwrapSpec, TextureSpec, RemeshSpec,
 )
 
 
@@ -287,6 +287,67 @@ class REXTOOLS3_OT_meshy_retexture(Operator):
 
         notify.info(f"Queued '{task_title}' for {provider.label} PBR texturing." if provider.key == "MESHY"
                     else f"Queued '{task_title}' for Tripo texturing.")
+        return {'FINISHED'}
+
+
+class REXTOOLS3_OT_meshy_remesh(Operator):
+    """Retopologize the active textured mesh. The textures are re-baked onto the new mesh; the source is kept, hidden, as <name>_high"""
+    bl_idname = "rextools3.meshy_remesh"
+    bl_label = "Retopo Mesh"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        props = getattr(context.scene, "rex_meshy_props", None)
+        return (
+            props and
+            context.active_object and context.active_object.type == 'MESH'
+        )
+
+    def execute(self, context):
+        props = context.scene.rex_meshy_props
+        provider = get_provider(props.provider)
+        obj = context.active_object
+
+        try:
+            session = provider.session(context)
+        except ProviderError as e:
+            notify.error(str(e))
+            return {'CANCELLED'}
+
+        cache_dir = _get_cache_dir(context)
+        temp_glb = os.path.join(cache_dir, f"export_remesh_{int(time.time()*1000)}.glb")
+        try:
+            _export_temp_glb(obj, temp_glb)
+        except Exception as e:
+            notify.error(f"GLB export failed: {str(e)}")
+            return {'CANCELLED'}
+
+        spec = RemeshSpec(
+            glb_path=temp_glb,
+            topology=props.retopo_topology,
+            polycount=props.retopo_polycount,
+            name=obj.name,
+        )
+        try:
+            worker, args = provider.remesh(session, spec, cache_dir)
+        except ProviderError as e:
+            notify.error(str(e))
+            _clean_file(temp_glb)
+            return {'CANCELLED'}
+
+        task_title = f"Retopo: {obj.name}"
+        _queue_task(
+            title=task_title,
+            task_type='REMESH',
+            worker_target=worker,
+            worker_args=args,
+            target_obj_name=obj.name,
+            replace_selected=False,
+            temp_files=[temp_glb]
+        )
+
+        notify.info(f"Queued '{task_title}' for {provider.label} retopology.")
         return {'FINISHED'}
 
 

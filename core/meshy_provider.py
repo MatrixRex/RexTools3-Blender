@@ -3,7 +3,7 @@ from . import meshy_client, notify
 from .ai_provider import AIProvider, ProviderError
 from .meshy_workers import (
     _get_api_key, _run_image_to_mesh_worker, _run_uv_unwrap_worker,
-    _run_chained_unwrap_and_retexture_worker,
+    _run_chained_unwrap_and_retexture_worker, _run_remesh_worker,
 )
 
 
@@ -42,3 +42,6 @@ class MeshyProvider(AIProvider):
             api_key, spec.glb_path, image_uri, spec.prompt, spec.pbr, spec.delight,
             spec.uv_mode, cache_dir, spec.ai_model, spec.resolution,
         )
+
+    def remesh(self, api_key, spec, cache_dir):
+        return _run_remesh_worker, (api_key, spec.glb_path, spec.topology, spec.polycount, cache_dir)

@@ -237,6 +237,11 @@ def _meshy_task_timer():
                         if props:
                             props.last_imported_object = new_mesh.name
                         notify.success(f"Generated 3D mesh '{new_mesh.name}' imported!")
+                    elif task_type == 'REMESH':
+                        new_mesh = meshy_io._import_retopo_mesh(result_path, target_name)
+                        if props:
+                            props.last_imported_object = new_mesh.name
+                        notify.success(f"Retopo '{new_mesh.name}' imported; source hidden as '{new_mesh.name}_high'.")
                     elif task_type in ('UV_UNWRAP_ONLY', 'RETEXTURE', 'CHAINED_UNWRAP_TEXTURE'):
                         new_mesh = _replace_or_import_mesh(
                             result_path,
@@ -323,6 +328,8 @@ def _get_short_meshy_status(task_type: str, status_msg: str) -> str:
     msg_l = (status_msg or "").lower()
     if "download" in msg_l:
         return "Downloading model..."
+    if task_type == 'REMESH':
+        return "Retopologizing..."
     if "stage 1" in msg_l or "unwrap" in msg_l or task_type == 'UV_UNWRAP_ONLY':
         return "UV unwrapping..."
     if "texture" in msg_l or "pbr" in msg_l or task_type in ('RETEXTURE', 'CHAINED_UNWRAP_TEXTURE'):

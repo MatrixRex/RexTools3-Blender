@@ -820,8 +820,26 @@ class Rextools3MeshyProperties(PropertyGroup):
         items=[
             ("IMAGE_TO_MESH", "Model", "Generate 3D mesh model from image"),
             ("RETEXTURE", "UV+Tex", "Unwrap UVs and texture with image reference"),
+            ("RETOPO", "Retopo", "Retopologize the selected textured mesh, keeping its texture"),
         ],
         default="IMAGE_TO_MESH"
+    )
+    retopo_topology: EnumProperty(
+        name="Retopo Topology",
+        description="Polygon type of the retopologized mesh",
+        items=[
+            ("quad", "Quad", "Quad-dominant topology (imported via FBX)"),
+            ("triangle", "Triangle", "Decimated triangle topology"),
+        ],
+        default="quad"
+    )
+    retopo_polycount: IntProperty(
+        name="Retopo Polycount",
+        description="Target polygon count of the retopologized mesh",
+        default=5000,
+        min=100,
+        max=300000,
+        soft_max=50000
     )
     show_account: bpy.props.BoolProperty(
         name="Account Settings",

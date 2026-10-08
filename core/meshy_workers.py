@@ -297,6 +297,56 @@ def _run_chained_unwrap_and_retexture_worker(
         TASK_STATE["finished"] = True
 
 
+def _run_remesh_worker(task, api_key, glb_path, topology, polycount, cache_dir):
+    try:
+        task["status_message"] = "Encoding model & submitting retopology..."
+        task["progress"] = 5
+
+        # GLB always triangulates, so quad results come back as FBX
+        fmt = "fbx" if topology == "quad" else "glb"
+        model_uri = meshy_client.encode_file_to_octet_stream_data_uri(glb_path)
+        task_id = meshy_client.create_remesh_task(
+            api_key, model_uri, topology=topology, target_polycount=polycount, target_formats=(fmt, "glb")
+        )
+        task["meshy_task_id"] = task_id
+
+        while task.get("status") not in ("CANCELLED", "FAILED"):
+            time.sleep(2.0)
+            if task.get("status") == "CANCELLED":
+                break
+            res = meshy_client.get_remesh_task(api_key, task_id)
+            status = res.get("status", "").upper()
+            progress = res.get("progress", 0)
+            task["progress"] = max(progress, task["progress"])
+            task["status_message"] = f"Retopologizing mesh... ({progress}%)"
+
+            if status == "SUCCEEDED":
+                model_urls = res.get("model_urls", {})
+                url = model_urls.get(fmt)
+                if not url:
+                    fmt = "glb"
+                    url = model_urls.get("glb")
+                if not url:
+                    raise meshy_client.MeshyAPIError("Remesh succeeded, but no model download URL was returned.")
+
+                task["status_message"] = "Downloading retopologized model..."
+                out_path = os.path.join(cache_dir, f"meshy_remesh_{task_id}.{fmt}")
+                meshy_client.download_file(url, out_path)
+                task["result_filepath"] = out_path
+                task["progress"] = 100
+                task["status"] = "COMPLETED"
+                break
+            elif status in ("FAILED", "EXPIRED"):
+                error_msg = res.get("task_error", {}).get("message", "Remesh task failed.")
+                raise meshy_client.MeshyAPIError(error_msg)
+
+    except Exception as e:
+        task["status"] = "FAILED"
+        task["error"] = str(e)
+    finally:
+        TASK_STATE["finished"] = True
+
+
 def register_credit_refresher():
     if _refresh_credits_async not in CREDIT_REFRESHERS:
         CREDIT_REFRESHERS.append(_refresh_credits_async)

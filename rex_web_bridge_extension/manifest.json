@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "RexTools3 AI 3D Web Bridge",
-  "version": "1.0.0",
-  "description": "Seamlessly bridges 3D models from Blender RexTools3 directly into AI 3D Web Generators (Meshy, Tripo)",
+  "version": "1.1.0",
+  "minimum_chrome_version": "111",
+  "description": "Seamlessly bridges 3D models from Blender RexTools3 directly into AI 3D Web Generators (Meshy, Tripo) and lets Blender run Tripo Studio jobs through your logged-in tab",
   "permissions": [
     "storage",
     "tabs"
@@ -35,7 +36,31 @@
         "*://*.meshy.ai/*",
         "*://*.tripo3d.ai/*"
       ],
-      "js": ["content.js"],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://studio.tripo3d.ai/*"
+      ],
+      "js": [
+        "tripo_watch.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://studio.tripo3d.ai/*"
+      ],
+      "js": [
+        "tripo_ui.js",
+        "tripo_net.js",
+        "tripo_steps.js",
+        "tripo_runner.js"
+      ],
       "run_at": "document_idle"
     }
   ]

@@ -40,6 +40,16 @@ function updateExtensionStatusIcon(connected) {
 // Initial state until first poll completes
 updateExtensionStatusIcon(false);
 
+let lastRunnerTabOpen = 0;
+
+async function ensureTripoRunnerTab() {
+  const tabs = await chrome.tabs.query({ url: "*://studio.tripo3d.ai/*" });
+  if (tabs.length > 0 || Date.now() - lastRunnerTabOpen < 20000) return;
+  lastRunnerTabOpen = Date.now();
+  console.log("[RexTools3 Background] Opening Tripo Studio tab for queued job...");
+  await chrome.tabs.create({ url: "https://studio.tripo3d.ai", active: false });
+}
+
 async function checkBridgeStatus() {
   if (isPolling) return;
   isPolling = true;
@@ -55,6 +65,11 @@ async function checkBridgeStatus() {
 
     // Successful ping: show green dot on extension icon
     updateExtensionStatusIcon(true);
+
+    // Blender queued a Tripo Studio job: make sure a Studio tab exists to run it (opened in the background).
+    if (status.pending_jobs > 0) {
+      await ensureTripoRunnerTab();
+    }
 
     if (
       status.active &&

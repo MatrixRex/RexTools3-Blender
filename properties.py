@@ -746,6 +746,27 @@ def _update_meshy_retexture_ai_model(self, context):
     _meshy_reset_res(self, "retexture_resolution", _meshy_retex_res_items(self, context))
 
 
+_UV_MODE_MESHY = [
+    ("NEW_UNWRAP", "Meshy Smart (5 cr)", "⭐ Use Meshy's dedicated smart UV unwrapper (high-quality non-overlapping islands, 5 credits)", 'NONE', 0),
+    ("PRESERVE", "Model UV (0 cr)", "Preserve the artist's existing UV layout from Blender", 'NONE', 1),
+    ("LEGACY_AUTO", "Meshy Legacy (0 cr)", "Legacy on-the-fly unwrapping if no UVs exist", 'NONE', 2),
+]
+_UV_MODE_TRIPO = [
+    ("NEW_UNWRAP", "Tripo Smart (20 cr)", "Use Tripo's UV unwrapper before texturing (20 credits)", 'NONE', 0),
+    ("PRESERVE", "Model UV (0 cr)", "Preserve the artist's existing UV layout from Blender", 'NONE', 1),
+]
+
+
+def _uv_mode_items(self, context):
+    return _UV_MODE_TRIPO if self.provider == "TRIPO" else _UV_MODE_MESHY
+
+
+def _update_ai_provider(self, context):
+    # Tripo has no "legacy" unwrap mode; fall back to the model's own UVs.
+    if self.provider == "TRIPO" and self.uv_mode == "LEGACY_AUTO":
+        self.uv_mode = "PRESERVE"
+
+
 def _update_meshy_should_texture(self, context):
     if not self.should_texture:
         self.enable_pbr = False
@@ -767,6 +788,33 @@ class Rextools3MeshyQueueItem(PropertyGroup):
 
 
 class Rextools3MeshyProperties(PropertyGroup):
+    provider: EnumProperty(
+        name="Provider",
+        description="AI 3D service used for generation, UV unwrapping and texturing",
+        items=[
+            ("MESHY", "Meshy", "Meshy API (needs an API key)"),
+            ("TRIPO", "Tripo", "Tripo Studio, driven through the RexTools3 Chrome extension (no API key)"),
+        ],
+        default="MESHY",
+        update=_update_ai_provider
+    )
+    tripo_model_version: EnumProperty(
+        name="Model",
+        description="Tripo model used for image-to-3D (matches the model picker in Tripo Studio)",
+        items=[
+            ("Nexus-v2.0-20260801", "Smart Mesh P2.0 (Low-Poly)", "Tripo Smart Mesh P2.0: clean low-poly quad topology"),
+        ],
+        default="Nexus-v2.0-20260801"
+    )
+    tripo_texture_quality: EnumProperty(
+        name="Texture Quality",
+        description="Tripo texture quality",
+        items=[
+            ("standard", "Standard", "Standard texture quality"),
+            ("detailed", "Detailed", "Detailed (HD) texture quality"),
+        ],
+        default="detailed"
+    )
     active_tab: EnumProperty(
         name="Tab",
         items=[
@@ -904,12 +952,7 @@ class Rextools3MeshyProperties(PropertyGroup):
     uv_mode: EnumProperty(
         name="Unwrap System",
         description="Strategy for UV unwrapping and projection",
-        items=[
-            ("NEW_UNWRAP", "Meshy Smart (5 cr)", "⭐ Use Meshy's dedicated smart UV unwrapper (high-quality non-overlapping islands, 5 credits)"),
-            ("PRESERVE", "Model UV (0 cr)", "Preserve the artist's existing UV layout from Blender"),
-            ("LEGACY_AUTO", "Meshy Legacy (0 cr)", "Legacy on-the-fly unwrapping if no UVs exist")
-        ],
-        default="NEW_UNWRAP"
+        items=_uv_mode_items
     )
     retexture_image_source: EnumProperty(
         name="Reference Source",

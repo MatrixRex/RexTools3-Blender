@@ -5,3 +5,6 @@ __pycache__/
 .stfolder/
 dist/
 *.zip
+
+# Captured browser traffic (contains session tokens)
+*.har

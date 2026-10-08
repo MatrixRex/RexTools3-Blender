@@ -9,10 +9,10 @@ import webbrowser
 import subprocess
 from pathlib import Path
 from mathutils import Vector
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
 
-from ..core import notify
+from ..core import notify, tripo_bridge, tripo_bridge_http
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Global Bridge State & Server Management
@@ -54,6 +54,8 @@ class BridgeHTTPRequestHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         """Handle CORS preflight requests from browser extension / web page."""
+        if tripo_bridge_http.handle(self, "OPTIONS"):
+            return
         self.send_response(200)
         self._send_cors_headers()
         self.send_header("Content-Length", "0")
@@ -64,6 +66,8 @@ class BridgeHTTPRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path.rstrip("/")
         BRIDGE_STATE["last_client_poll_time"] = time.time()
 
+        if tripo_bridge_http.handle(self, "GET"):
+            return
         if path in ("/status", "/bridge/status"):
             self._handle_status()
         elif path in ("/file", "/bridge/file"):
@@ -80,6 +84,8 @@ class BridgeHTTPRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path.rstrip("/")
         BRIDGE_STATE["last_client_poll_time"] = time.time()
 
+        if tripo_bridge_http.handle(self, "POST"):
+            return
         if path in ("/ack", "/bridge/ack"):
             self._handle_ack()
         else:
@@ -107,6 +113,7 @@ class BridgeHTTPRequestHandler(BaseHTTPRequestHandler):
             "file_size": BRIDGE_STATE["file_size"],
             "ack_received": BRIDGE_STATE["ack_received"],
             "port": BRIDGE_STATE["port"],
+            "pending_jobs": tripo_bridge.pending_count(),
         }
         body = json.dumps(resp_data).encode("utf-8")
         self.send_response(200)
@@ -184,7 +191,8 @@ def ensure_bridge_server(port=28394):
             return True
 
         try:
-            _HTTP_SERVER = HTTPServer(("127.0.0.1", port), BridgeHTTPRequestHandler)
+            _HTTP_SERVER = ThreadingHTTPServer(("127.0.0.1", port), BridgeHTTPRequestHandler)
+            _HTTP_SERVER.daemon_threads = True
             BRIDGE_STATE["port"] = port
             _SERVER_THREAD = threading.Thread(target=_HTTP_SERVER.serve_forever, daemon=True)
             _SERVER_THREAD.start()

@@ -42,7 +42,7 @@ def _clear_preview_cache():
 
 
 class RexTools3MeshyPanel(Panel):
-    bl_label = "Meshy AI Studio"
+    bl_label = "AI 3D Studio"
     bl_idname = "VIEW3D_PT_rextools3_meshy"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
@@ -90,12 +90,28 @@ class RexTools3MeshyPanel(Panel):
                     api_key = saved
 
         # -------------------------------------------------------------------
-        # 1. API Key & Credit Balance Header
+        # 0. Provider switch (Meshy API / Tripo Studio via Chrome extension)
+        # -------------------------------------------------------------------
+        layout.row().prop(props, "provider", expand=True)
+        is_tripo = props.provider == "TRIPO"
+        uv_cost = "20 cr" if is_tripo else "5 cr"
+
+        # -------------------------------------------------------------------
+        # 1. API Key (Meshy) / Studio Tab Status (Tripo) & Credit Balance Header
         # -------------------------------------------------------------------
         box_hdr = layout.box()
         row_hdr = box_hdr.row(align=True)
 
-        if not api_key:
+        if is_tripo:
+            from ..core import tripo_bridge
+            row_hdr.prop(props, "show_account", text="", icon='COMMUNITY', toggle=True, emboss=True)
+            if tripo_bridge.runner_ready():
+                credits = tripo_bridge.STATE["credits"]
+                row_hdr.label(text=f"Credits: {credits}" if credits >= 0 else "Connected")
+            else:
+                row_hdr.label(text="Open Tripo tab & log in", icon='ERROR')
+            row_hdr.operator("rextools3.meshy_check_balance", text="", icon='FILE_REFRESH')
+        elif not api_key:
             row_hdr.label(text="API Key Not Configured", icon='ERROR')
             row_key = box_hdr.row(align=True)
             row_key.prop(prefs, "meshy_api_key", text="API Key")
@@ -120,7 +136,7 @@ class RexTools3MeshyPanel(Panel):
         # -------------------------------------------------------------------
         # 2. Live Task Progress / Queue List (when running)
         # -------------------------------------------------------------------
-        from ..operators.meshy_ops import TASK_QUEUE
+        from ..core.ai_queue import TASK_QUEUE
         active_tasks = [t for t in TASK_QUEUE if t.get("status") in ("RUNNING", "QUEUED")]
         if active_tasks:
             box_proc = layout.box()
@@ -197,22 +213,31 @@ class RexTools3MeshyPanel(Panel):
             col_set.use_property_split = True
             col_set.use_property_decorate = False
 
-            col_set.prop(props, "generation_mode", text="Mode")
-
-            is_smart = props.generation_mode == "SMART_T2"
-            if not is_smart:
+            if is_tripo:
+                col_set.prop(props, "tripo_model_version", text="Version")
                 col_set.prop(props, "topology", text="Topology")
-                if props.topology == "quad":
-                    box_set.label(text="Quad topology imported via FBX", icon='INFO')
                 col_set.prop(props, "polycount_standard", text="Polycount", slider=True)
+                col_set.prop(props, "symmetry_mode", text="Symmetry")
+                col_set.prop(props, "should_texture", text="Texture")
+                if props.should_texture:
+                    col_set.prop(props, "tripo_texture_quality", text="Quality")
             else:
-                col_set.prop(props, "polycount_smart", text="Face Count", slider=True)
+                col_set.prop(props, "generation_mode", text="Mode")
 
-            col_set.prop(props, "symmetry_mode", text="Symmetry")
-            col_set.prop(props, "should_texture", text="Texture")
-            if props.should_texture:
-                col_set.prop(props, "enable_pbr", text="PBR Maps")
-                col_set.prop(props, "texture_resolution", text="Resolution")
+                is_smart = props.generation_mode == "SMART_T2"
+                if not is_smart:
+                    col_set.prop(props, "topology", text="Topology")
+                    if props.topology == "quad":
+                        box_set.label(text="Quad topology imported via FBX", icon='INFO')
+                    col_set.prop(props, "polycount_standard", text="Polycount", slider=True)
+                else:
+                    col_set.prop(props, "polycount_smart", text="Face Count", slider=True)
+
+                col_set.prop(props, "symmetry_mode", text="Symmetry")
+                col_set.prop(props, "should_texture", text="Texture")
+                if props.should_texture:
+                    col_set.prop(props, "enable_pbr", text="PBR Maps")
+                    col_set.prop(props, "texture_resolution", text="Resolution")
 
             layout.separator(factor=0.5)
 
@@ -253,7 +278,7 @@ class RexTools3MeshyPanel(Panel):
             if props.uv_mode == 'NEW_UNWRAP':
                 row_uw_btn = box_uv.row()
                 row_uw_btn.enabled = is_mesh
-                btn_uw_text = "+ Queue UV Unwrap (5 cr)" if props.is_processing else "Unwrap UVs Only (5 cr)"
+                btn_uw_text = f"+ Queue UV Unwrap ({uv_cost})" if props.is_processing else f"Unwrap UVs Only ({uv_cost})"
                 row_uw_btn.operator(
                     "rextools3.meshy_uv_unwrap_only",
                     text=btn_uw_text,
@@ -279,15 +304,20 @@ class RexTools3MeshyPanel(Panel):
                     rows=3, cols=8, hide_buttons=False
                 )
 
-            box_style.prop(props, "text_style_prompt", text="Prompt")
+            if is_tripo:
+                row_opt = box_style.row()
+                row_opt.prop(props, "remove_lighting", text="Delight")
+                box_style.prop(props, "tripo_texture_quality", text="Quality")
+            else:
+                box_style.prop(props, "text_style_prompt", text="Prompt")
 
-            row_opt = box_style.row()
-            row_opt.prop(props, "retexture_enable_pbr", text="PBR Maps")
-            row_opt.prop(props, "remove_lighting", text="Delight")
+                row_opt = box_style.row()
+                row_opt.prop(props, "retexture_enable_pbr", text="PBR Maps")
+                row_opt.prop(props, "remove_lighting", text="Delight")
 
-            row_model = box_style.row()
-            row_model.prop(props, "retexture_ai_model", text="AI Model")
-            box_style.prop(props, "retexture_resolution", text="Resolution")
+                row_model = box_style.row()
+                row_model.prop(props, "retexture_ai_model", text="AI Model")
+                box_style.prop(props, "retexture_resolution", text="Resolution")
 
             layout.separator(factor=0.5)
 
@@ -309,7 +339,21 @@ class RexTools3MeshyPanel(Panel):
         layout.label(text="Account & Settings", icon='PREFERENCES')
 
         box_acc = layout.box()
-        box_acc.prop(prefs, "meshy_api_key", text="API Key")
+        if props.provider == "TRIPO":
+            from ..core import tripo_bridge
+            if tripo_bridge.runner_ready():
+                box_acc.label(text="Tripo Studio tab connected", icon='CHECKMARK')
+            elif tripo_bridge.runner_connected():
+                box_acc.label(text="Tab open - log in to Tripo Studio", icon='ERROR')
+            else:
+                box_acc.label(text="Needs Chrome + RexTools3 extension", icon='ERROR')
+                box_acc.label(text="and a logged-in studio.tripo3d.ai tab")
+            box_acc.operator(
+                "rextools3.ai_web_bridge_open_extension_folder",
+                text="Extension Folder", icon='FILE_FOLDER'
+            )
+        else:
+            box_acc.prop(prefs, "meshy_api_key", text="API Key")
         box_acc.prop(prefs, "meshy_use_local_cache", text="Local Blend Cache")
         if not getattr(prefs, "meshy_use_local_cache", True):
             box_acc.prop(prefs, "meshy_cache_dir", text="Custom Cache Dir")

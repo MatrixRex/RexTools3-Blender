@@ -6,6 +6,7 @@ PANEL_CATEGORY_MAPPINGS = [
     ("batch_material_panel", "PBR_PT_BatchMaterialPanel", "category_batch_material"),
     ("quick_asset_export", "REXTOOLS3_PT_QuickAssetExport", "category_quick_asset_export"),
     ("object_tools", "RexTools3ObjectToolsPanel", "category_object_tools"),
+    ("retopo_panel", "RexTools3RetopoPanel", "category_retopo_tools"),
     ("rename_tools", "RexTools3RenameToolsPanel", "category_rename_tools"),
     ("uv_tools", "RexTools3UVToolsPanel", "category_uv_tools"),
     ("edit_tools", "RexTools3EditToolsPanel", "category_edit_tools"),
@@ -221,6 +222,12 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
         default=True,
         update=update_panel_redraw,
     )
+    enable_retopo_tools: BoolProperty(
+        name="Retopo",
+        description="Enable/Disable the Retopo panel",
+        default=True,
+        update=update_panel_redraw,
+    )
     enable_edit_tools: BoolProperty(
         name="Edit Tools",
         description="Enable/Disable the Edit Tools panel",
@@ -422,6 +429,12 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
     category_object_tools: StringProperty(
         name="Object Tools Category",
         description="Sidebar tab category for the Object Tools panel",
+        default="RexTools3",
+        update=update_category_realtime,
+    )
+    category_retopo_tools: StringProperty(
+        name="Retopo Category",
+        description="Sidebar tab category for the Retopo panel",
         default="RexTools3",
         update=update_category_realtime,
     )
@@ -705,6 +718,7 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
             draw_panel_category(col_obj, "Object Tools", 'OBJECT_DATA', "enable_object_tools", [
                 ("enable_tool_arrange", "Arrange")
             ], category_prop="category_object_tools")
+            draw_panel_category(col_obj, "Retopo", 'MESH_CUBE', "enable_retopo_tools", category_prop="category_retopo_tools")
             draw_panel_category(col_obj, "UV Tools", 'UV_DATA', "enable_uv_tools", category_prop="category_uv_tools")
             draw_panel_category(col_obj, "Rename Tools", 'FONT_DATA', "enable_rename_tools", [
                 ("enable_tool_bone_batch_rename", "Bone Batch Rename"),

@@ -32,31 +32,29 @@ class REXTOOLS3_PT_TextureOvenPanel(bpy.types.Panel):
         # Source picker
         mesh_sec.prop(props, "source_object", text="Source (High)")
 
-        # 2. Explode Settings (Only visible when Target object is set)
-        if props.target_object:
-            # Check if Displacement modifier actually exists
-            modifier_exists = any(
-                mod.type == 'DISPLACE' and mod.name == "Displacement_imposter" 
-                for mod in props.target_object.modifiers
-            )
-            
-            explode_sec = draw_section(layout, "Explode Settings", icon='MOD_EXPLODE')
-            explode_sec.prop(props, "displacement_strength", text="Distance", slider=True)
-            if not modifier_exists:
-                explode_sec.label(text="Modifier will be created on bake", icon='INFO')
+        mesh_sec.operator("rextools3.texture_oven_auto_add", text="Auto Add", icon='AUTO')
 
-        # 3. Bake Settings & Trigger
+        target = props.target_object
+        if target and target.type == 'MESH' and not target.data.uv_layers:
+            warn = mesh_sec.column(align=True)
+            warn.alert = True
+            warn.label(text="No UV map found on Low", icon='ERROR')
+            warn.label(text="Auto unwrap (Smart UV) will be used")
+
+        # 2. Bake Settings & Trigger
         if props.target_object and props.source_object:
             bake_sec = draw_section(layout, "Bake Settings", icon='RENDER_STILL')
-            bake_sec.prop(props, "bake_mode", text="Mode")
+            row = bake_sec.row(align=True)
+            row.prop(props, "bake_maps", expand=True)
             bake_sec.prop(props, "resolution", text="Resolution")
-            bake_sec.prop(props, "ao_sample_count", text="AO Samples")
-            
-            draw_call_to_action(layout, "rextools3.texture_oven_bake", "Bake Imposter", icon='RENDER_STILL', type='PRIMARY')
+            if 'AO' in props.bake_maps:
+                bake_sec.prop(props, "ao_sample_count", text="AO Samples")
+            bake_sec.prop(props, "cage_extrusion")
+            bake_sec.prop(props, "max_ray_distance")
 
-        # 4. Save/Output Settings
-        save_sec = draw_section(layout, "Output Settings", icon='EXPORT')
-        save_sec.prop(props, "save_directory", text="")
-        
-        # Draw save CTA
-        draw_call_to_action(layout, "rextools3.texture_oven_save_images", "Save Textures", icon='DISK_DRIVE', type='SECONDARY')
+            out_sec = draw_section(layout, "Output Folder", icon='EXPORT')
+            out_sec.prop(props, "save_directory", text="")
+            if not props.save_directory:
+                out_sec.label(text="Empty: //textures next to the .blend", icon='INFO')
+
+            draw_call_to_action(layout, "rextools3.texture_oven_bake", "Bake Textures", icon='RENDER_STILL', type='PRIMARY')

@@ -2,316 +2,237 @@ import os
 import bpy
 from . import notify
 
-def prepare_target_mesh(obj):
-    """Splits target mesh edges and performs UV unwrap."""
-    if not obj or obj.type != 'MESH':
+# Map id -> (Cycles bake type, file suffix, Easy PBR input, colorspace, neutral fill)
+BAKE_MAPS = {
+    'ALBEDO': ('DIFFUSE', "Albedo", 'Base Color', 'sRGB', (0.0, 0.0, 0.0, 1.0)),
+    'AO':     ('AO', "AO", 'AO', 'Non-Color', (1.0, 1.0, 1.0, 1.0)),
+    'NORMAL': ('NORMAL', "Normal", 'Normal', 'Non-Color', (0.5, 0.5, 1.0, 1.0)),
+}
+# Bake order matters only for readability of progress messages
+BAKE_ORDER = ('ALBEDO', 'AO', 'NORMAL')
+
+BAKE_NODE_NAME = "OvenBakeTarget"
+
+
+def resolve_output_dir(props):
+    """Returns an absolute output folder, or None if none can be determined."""
+    if props.save_directory:
+        return bpy.path.abspath(props.save_directory)
+    if bpy.data.filepath:
+        return os.path.join(os.path.dirname(bpy.data.filepath), "textures")
+    return None
+
+
+def ensure_uvs(obj):
+    """Smart-unwraps the target only when it has no UV map at all."""
+    if obj.data.uv_layers:
         return
-
-    # Store current mode
-    original_mode = obj.mode
-
-    # Switch to Object Mode to change selection
-    if bpy.context.object and bpy.context.object.mode != 'OBJECT':
-        bpy.ops.object.mode_set(mode='OBJECT')
-
-    # Deselect all and select only target
+    notify.warning(f"No UV map on '{obj.name}', auto unwrapping with Smart UV Project")
     bpy.ops.object.select_all(action='DESELECT')
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
-
-    # 1. Edge Split in Edit Mode
     bpy.ops.object.mode_set(mode='EDIT')
-    bpy.ops.mesh.select_mode(type='EDGE')
     bpy.ops.mesh.select_all(action='SELECT')
-    bpy.ops.mesh.edge_split()
-    
-    # 2. UV Unwrap and Pack
-    bpy.ops.mesh.select_all(action='SELECT')
-    bpy.ops.uv.unwrap(method='ANGLE_BASED', margin=0.001)
-    bpy.ops.uv.pack_islands(margin=0.01)
-
-    # Restore original mode
-    bpy.ops.object.mode_set(mode=original_mode)
+    bpy.ops.uv.smart_project(island_margin=0.01)
+    bpy.ops.object.mode_set(mode='OBJECT')
 
 
-def setup_displacement_modifier(obj, strength):
-    """Ensures Displace modifier exists and sets its strength."""
-    modifier_exists = False
-    displacement_modifier = None
+def setup_bake_material(obj):
+    """Gives the target a single fresh Principled material to bake into."""
+    mat_name = f"M_{obj.name}_Baked"
+    mat = bpy.data.materials.get(mat_name) or bpy.data.materials.new(name=mat_name)
+    mat.use_nodes = True
 
-    for modifier in obj.modifiers:
-        if modifier.type == 'DISPLACE' and modifier.name == "Displacement_imposter":
-            modifier_exists = True
-            displacement_modifier = modifier
-            break
+    nodes = mat.node_tree.nodes
+    nodes.clear()
+    principled = nodes.new('ShaderNodeBsdfPrincipled')
+    principled.location = (0, 0)
+    output = nodes.new('ShaderNodeOutputMaterial')
+    output.location = (300, 0)
+    mat.node_tree.links.new(principled.outputs['BSDF'], output.inputs['Surface'])
 
-    if not modifier_exists:
-        displacement_modifier = obj.modifiers.new(name="Displacement_imposter", type='DISPLACE')
-
-    displacement_modifier.strength = strength
-    return displacement_modifier
+    obj.data.materials.clear()
+    obj.data.materials.append(mat)
+    return mat
 
 
-def create_texture_image(name, size, is_transparent=False, is_normal=False):
-    """Creates a new Blender image data block, replacing any existing one with same name."""
-    existing_img = bpy.data.images.get(name)
-    if existing_img:
-        bpy.data.images.remove(existing_img)
+def _remove_images_at(path):
+    """Drops images already loaded from this file so a rebake reloads fresh pixels."""
+    target = os.path.normcase(os.path.abspath(path))
+    for img in list(bpy.data.images):
+        if img.filepath and os.path.normcase(os.path.abspath(bpy.path.abspath(img.filepath))) == target:
+            bpy.data.images.remove(img)
 
-    img = bpy.data.images.new(name=name, width=size, height=size, alpha=is_transparent)
 
-    if is_normal:
-        # Default normal map is neutral blue (0.5, 0.5, 1.0, 1.0)
-        pixels = [0.5, 0.5, 1.0, 1.0] * (size * size)
-        img.pixels = pixels
-        img.generated_color = (0.5, 0.5, 1.0, 1.0)
-    elif is_transparent:
-        pixels = [0.0, 0.0, 0.0, 0.0] * (size * size)
-        img.pixels = pixels
-
+def _new_bake_image(name, size, colorspace, fill):
+    old = bpy.data.images.get(name)
+    if old:
+        bpy.data.images.remove(old)
+    img = bpy.data.images.new(name=name, width=size, height=size, alpha=False)
+    img.generated_color = fill
+    img.colorspace_settings.name = colorspace
     return img
 
 
-def setup_imposter_material(obj, size):
-    """Sets up a material and nodes on the target object."""
-    mat_name = f"mat_{obj.name}_imposter"
-    
-    # Reuse or create material
-    mat = bpy.data.materials.get(mat_name)
-    if not mat:
-        mat = bpy.data.materials.new(name=mat_name)
-
-    # Link material
-    if obj.data.materials:
-        obj.data.materials[0] = mat
-    else:
-        obj.data.materials.append(mat)
-
-    mat.use_nodes = True
-    mat.use_backface_culling = True
-    node_tree = mat.node_tree
-    nodes = node_tree.nodes
-    links = node_tree.links
-
-    # Clear nodes to avoid double-setup issues
-    nodes.clear()
-
-    # Create Principled BSDF & Output
-    principled_node = nodes.new(type='ShaderNodeBsdfPrincipled')
-    principled_node.location = (0, 0)
-
-    output_node = nodes.new(type='ShaderNodeOutputMaterial')
-    output_node.location = (300, 0)
-    links.new(principled_node.outputs['BSDF'], output_node.inputs['Surface'])
-
-    # Create new textures
-    albedo_img = create_texture_image(f"Albedo_{obj.name}", size, is_transparent=True, is_normal=False)
-    normal_img = create_texture_image(f"NormalMap_{obj.name}", size, is_transparent=False, is_normal=True)
-    ao_img = create_texture_image(f"AO_{obj.name}", size, is_transparent=False, is_normal=False)
-
-    # Image nodes
-    albedo_texture_node = nodes.new(type='ShaderNodeTexImage')
-    albedo_texture_node.name = "AlbedoTex_Oven"
-    albedo_texture_node.location = (-750, 250)
-    albedo_texture_node.image = albedo_img
-
-    ao_texture_node = nodes.new(type='ShaderNodeTexImage')
-    ao_texture_node.name = "AOTex_Oven"
-    ao_texture_node.location = (-750, 0)
-    ao_texture_node.image = ao_img
-    ao_img.colorspace_settings.name = 'Non-Color'
-
-    normal_texture_node = nodes.new(type='ShaderNodeTexImage')
-    normal_texture_node.name = "NormalTex_Oven"
-    normal_texture_node.location = (-750, -200)
-    normal_texture_node.image = normal_img
-    normal_img.colorspace_settings.name = 'Non-Color'
-
-    normal_map_node = nodes.new(type='ShaderNodeNormalMap')
-    normal_map_node.location = (-350, -200)
-
-    mix_color_node = nodes.new(type='ShaderNodeMix')
-    mix_color_node.location = (-350, 250)
-    mix_color_node.data_type = 'RGBA'
-    mix_color_node.blend_type = 'MULTIPLY'
-    mix_color_node.inputs[0].default_value = 1.0
-
-    # Links setup with robust name & index fallback
-    try:
-        links.new(albedo_texture_node.outputs['Color'], mix_color_node.inputs['A'])
-    except KeyError:
-        links.new(albedo_texture_node.outputs['Color'], mix_color_node.inputs[6])
-
-    try:
-        links.new(ao_texture_node.outputs['Color'], mix_color_node.inputs['B'])
-    except KeyError:
-        links.new(ao_texture_node.outputs['Color'], mix_color_node.inputs[7])
-
-    try:
-        links.new(mix_color_node.outputs['Result'], principled_node.inputs['Base Color'])
-    except KeyError:
-        links.new(mix_color_node.outputs[2], principled_node.inputs['Base Color'])
-
-    links.new(albedo_texture_node.outputs['Alpha'], principled_node.inputs['Alpha'])
-    links.new(normal_texture_node.outputs['Color'], normal_map_node.inputs['Color'])
-    links.new(normal_map_node.outputs['Normal'], principled_node.inputs['Normal'])
-
-    return albedo_texture_node, ao_texture_node, normal_texture_node
+def _ensure_bakeable(obj, view_layer):
+    """Bake fails on hidden objects, so unhide them. Returns an error string or None."""
+    if obj.hide_viewport:
+        return f"'{obj.name}' is disabled in viewports"
+    if obj.name not in view_layer.objects:
+        return f"'{obj.name}' is not in the current view layer"
+    obj.hide_set(False, view_layer=view_layer)
+    obj.hide_select = False
+    return None
 
 
-def run_bake_pass(node_tree, active_node, bake_type, samples=1, is_diffuse=False):
-    """Selects target node, sets cycles settings, and executes bake."""
-    # Deselect all nodes, select target node and make it active
-    for node in node_tree.nodes:
-        node.select = False
-    active_node.select = True
-    node_tree.nodes.active = active_node
+def bake_textures(context, props):
+    """Bakes the chosen maps from source to target and saves them as PNGs.
 
-    # Configure cycles bake details
-    bpy.context.scene.cycles.samples = samples
-    bpy.context.scene.cycles.bake_type = bake_type
-
-    if is_diffuse:
-        bpy.context.scene.render.bake.use_pass_direct = False
-        bpy.context.scene.render.bake.use_pass_indirect = False
-        bpy.context.scene.render.bake.use_pass_color = True
-
-    # Run operator
-    bpy.ops.object.bake(type=bake_type)
-
-
-def bake_imposter(context, props):
-    """Main bake imposter logic."""
+    Returns {Easy PBR input name: (file path, colorspace)} or None on failure.
+    """
     target_obj = props.target_object
     source_obj = props.source_object
+    maps = [m for m in BAKE_ORDER if m in props.bake_maps]
 
     if not target_obj or not source_obj:
         notify.error("Target or Source object is missing!")
-        return False
+        return None
+    if target_obj.type != 'MESH' or source_obj.type != 'MESH':
+        notify.error("Target and Source must both be meshes!")
+        return None
+    if target_obj == source_obj:
+        notify.error("Target and Source must be different objects!")
+        return None
+    if not maps:
+        notify.error("Pick at least one map to bake!")
+        return None
 
-    # Store user's original context state to restore in finally
-    original_active = context.view_layer.objects.active
-    original_selected = context.selected_objects.copy()
-    original_engine = context.scene.render.engine
-    original_device = context.scene.cycles.device
-    original_samples = context.scene.cycles.samples
-    original_use_selected_to_active = context.scene.render.bake.use_selected_to_active
-    original_bake_margin = context.scene.cycles.bake_margin
+    out_dir = resolve_output_dir(props)
+    if not out_dir:
+        notify.error("Set an Output Folder or save the .blend file first!")
+        return None
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+    except Exception as e:
+        notify.error(f"Failed to create output folder: {e}")
+        return None
+
+    scene = context.scene
+    view_layer = context.view_layer
+    for obj in (target_obj, source_obj):
+        err = _ensure_bakeable(obj, view_layer)
+        if err:
+            notify.error(err)
+            return None
+
+    bake = scene.render.bake
+    original = {
+        'active': view_layer.objects.active,
+        'selected': list(context.selected_objects),
+        'engine': scene.render.engine,
+        'device': scene.cycles.device,
+        'samples': scene.cycles.samples,
+        'selected_to_active': bake.use_selected_to_active,
+        'margin': bake.margin,
+        'cage_extrusion': bake.cage_extrusion,
+        'max_ray_distance': bake.max_ray_distance,
+        'use_clear': bake.use_clear,
+        'target': bake.target,
+        'direct': bake.use_pass_direct,
+        'indirect': bake.use_pass_indirect,
+        'color': bake.use_pass_color,
+    }
+
+    size = int(props.resolution)
+    results = {}
+    bake_images = []
 
     try:
-        # 1. Prepare Target Mesh (Splits and UV Unwrap)
-        prepare_target_mesh(target_obj)
+        if context.mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
 
-        # 2. Setup Displacement modifier
-        setup_displacement_modifier(target_obj, props.displacement_strength)
+        ensure_uvs(target_obj)
+        mat = setup_bake_material(target_obj)
+        nodes = mat.node_tree.nodes
 
-        # 3. Setup Material and Texture nodes
-        size = int(props.resolution)
-        albedo_node, ao_node, normal_node = setup_imposter_material(target_obj, size)
+        bake_node = nodes.new('ShaderNodeTexImage')
+        bake_node.name = BAKE_NODE_NAME
+        bake_node.location = (-400, 0)
+        for node in nodes:
+            node.select = False
+        bake_node.select = True
+        nodes.active = bake_node
 
-        # 4. Prepare selections for selected-to-active bake
-        bpy.ops.object.mode_set(mode='OBJECT')
         bpy.ops.object.select_all(action='DESELECT')
         source_obj.select_set(True)
         target_obj.select_set(True)
-        context.view_layer.objects.active = target_obj
+        view_layer.objects.active = target_obj
 
-        # 5. Cycles Bake engine settings
-        context.scene.render.engine = 'CYCLES'
-        context.scene.cycles.device = 'GPU'
-        context.scene.cycles.bake_margin = 2
-        context.scene.render.bake.use_selected_to_active = True
+        scene.render.engine = 'CYCLES'
+        scene.cycles.device = 'GPU'
+        bake.use_selected_to_active = True
+        bake.target = 'IMAGE_TEXTURES'
+        bake.use_clear = True
+        bake.margin = 4
+        bake.cage_extrusion = props.cage_extrusion
+        bake.max_ray_distance = props.max_ray_distance
 
-        node_tree = target_obj.active_material.node_tree
+        for map_id in maps:
+            bake_type, suffix, input_name, colorspace, fill = BAKE_MAPS[map_id]
+            img = _new_bake_image(f"{target_obj.name}_{suffix}", size, colorspace, fill)
+            bake_images.append(img)
+            bake_node.image = img
 
-        # Bake Diffuse
-        notify.info("Baking Diffuse/Albedo Map...")
-        run_bake_pass(node_tree, albedo_node, 'DIFFUSE', samples=1, is_diffuse=True)
+            if bake_type == 'DIFFUSE':
+                bake.use_pass_direct = False
+                bake.use_pass_indirect = False
+                bake.use_pass_color = True
+            scene.cycles.samples = props.ao_sample_count if bake_type == 'AO' else 1
 
-        # Bake AO
-        notify.info("Baking Ambient Occlusion Map...")
-        run_bake_pass(node_tree, ao_node, 'AO', samples=props.ao_sample_count)
+            bpy.ops.object.bake(type=bake_type)
 
-        # Bake Normals
-        notify.info("Baking Normal Map...")
-        run_bake_pass(node_tree, normal_node, 'NORMAL', samples=1)
+            path = os.path.join(out_dir, f"{target_obj.name}_{suffix}.png")
+            _remove_images_at(path)
+            img.filepath_raw = path
+            img.file_format = 'PNG'
+            img.save()
+            results[input_name] = (path, colorspace)
 
-        # Hiding high-poly source mesh
-        source_obj.hide_set(True, view_layer=context.view_layer)
-
-        notify.success("Bake complete! Imposter is ready.")
-        return True
+        nodes.remove(bake_node)
+        source_obj.hide_set(True, view_layer=view_layer)
+        return results
 
     except Exception as e:
-        notify.error(f"Bake failed with error: {str(e)}")
+        notify.error(f"Bake failed: {e}")
         import traceback
         traceback.print_exc()
-        return False
+        return None
 
     finally:
-        # Restore original render engine settings
-        context.scene.render.engine = original_engine
-        context.scene.cycles.device = original_device
-        context.scene.cycles.samples = original_samples
-        context.scene.render.bake.use_selected_to_active = original_use_selected_to_active
-        context.scene.cycles.bake_margin = original_bake_margin
+        for img in bake_images:
+            try:
+                bpy.data.images.remove(img)
+            except Exception:
+                pass
 
-        # Restore selections
+        scene.render.engine = original['engine']
+        scene.cycles.device = original['device']
+        scene.cycles.samples = original['samples']
+        bake.use_selected_to_active = original['selected_to_active']
+        bake.margin = original['margin']
+        bake.cage_extrusion = original['cage_extrusion']
+        bake.max_ray_distance = original['max_ray_distance']
+        bake.use_clear = original['use_clear']
+        bake.target = original['target']
+        bake.use_pass_direct = original['direct']
+        bake.use_pass_indirect = original['indirect']
+        bake.use_pass_color = original['color']
+
         bpy.ops.object.select_all(action='DESELECT')
-        for obj in original_selected:
+        for obj in original['selected']:
             try:
                 obj.select_set(True)
             except Exception:
                 pass
-        context.view_layer.objects.active = original_active
-
-
-def save_baked_textures(target_obj, save_dir):
-    """Saves baked textures directly using image.save() without switching spaces."""
-    if not target_obj or not target_obj.active_material:
-        notify.error("No active material found on Target mesh!")
-        return
-
-    if not save_dir:
-        notify.error("No save directory specified!")
-        return
-
-    # Create folder if it doesn't exist
-    if not os.path.exists(save_dir):
-        try:
-            os.makedirs(save_dir, exist_ok=True)
-        except Exception as e:
-            notify.error(f"Failed to create directory: {str(e)}")
-            return
-
-    mat = target_obj.active_material
-    nodes = mat.node_tree.nodes
-    
-    saved_files = []
-
-    texture_node_names = {
-        "AlbedoTex_Oven": "Albedo",
-        "AOTex_Oven": "AO",
-        "NormalTex_Oven": "NormalMap"
-    }
-
-    for node_name, label in texture_node_names.items():
-        node = nodes.get(node_name)
-        if node and node.image:
-            image = node.image
-            filename = f"{image.name}.png"
-            file_path = os.path.join(save_dir, filename)
-            
-            # Save the image
-            image.filepath_raw = file_path
-            image.file_format = 'PNG'
-            try:
-                image.save()
-                saved_files.append(filename)
-            except Exception as e:
-                notify.error(f"Failed to save {filename}: {str(e)}")
-
-    if saved_files:
-        notify.success(f"Saved: {', '.join(saved_files)} to {save_dir}")
-    else:
-        notify.warning("No Oven texture nodes found to save.")
+        if original['active'] and original['active'].name in view_layer.objects:
+            view_layer.objects.active = original['active']

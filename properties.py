@@ -1828,14 +1828,6 @@ class RexAssetExportSettings(bpy.types.PropertyGroup):
 
 
 
-def update_displacement_strength(self, context):
-    target = self.target_object
-    if target and target.type == 'MESH':
-        for modifier in target.modifiers:
-            if modifier.type == 'DISPLACE' and modifier.name == "Displacement_imposter":
-                modifier.strength = self.displacement_strength
-
-
 class TextureOvenProperties(PropertyGroup):
     target_object: PointerProperty(
         name="Target Mesh",
@@ -1847,13 +1839,32 @@ class TextureOvenProperties(PropertyGroup):
         description="Select the source/high-poly mesh",
         type=bpy.types.Object
     )
-    displacement_strength: FloatProperty(
-        name="Displacement Strength",
-        description="Adjust displacement modifier strength to fix gaps",
+    bake_maps: EnumProperty(
+        name="Maps",
+        description="Texture maps to bake",
+        items=[
+            ('ALBEDO', "Albedo", "Bake the base color of the Source"),
+            ('AO', "AO", "Bake ambient occlusion of the Source"),
+            ('NORMAL', "Normal", "Bake Source detail into a tangent space normal map"),
+        ],
+        options={'ENUM_FLAG'},
+        default={'ALBEDO', 'AO', 'NORMAL'}
+    )
+    cage_extrusion: FloatProperty(
+        name="Extrusion",
+        description="Push bake rays out from the Target so they catch Source surfaces above it",
+        default=0.02,
+        min=0.0,
+        soft_max=1.0,
+        unit='LENGTH'
+    )
+    max_ray_distance: FloatProperty(
+        name="Max Ray Distance",
+        description="Longest distance a bake ray travels. 0 means no limit",
         default=0.0,
-        min=-10.0,
-        max=10.0,
-        update=update_displacement_strength
+        min=0.0,
+        soft_max=1.0,
+        unit='LENGTH'
     )
     ao_sample_count: IntProperty(
         name="AO Sample Count",
@@ -1873,17 +1884,10 @@ class TextureOvenProperties(PropertyGroup):
         default="512"
     )
     save_directory: StringProperty(
-        name="Save Folder",
-        description="Select texture save directory",
+        name="Output Folder",
+        description="Folder for baked textures. Empty uses a 'textures' folder next to the .blend",
         default="",
         subtype='DIR_PATH'
-    )
-    bake_mode: EnumProperty(
-        name="Bake Mode",
-        items=[
-            ('IMPOSTER', "Imposter (Albedo + AO + Normal)", "Bake Albedo, AO, and Normal maps for imposter creation"),
-        ],
-        default='IMPOSTER'
     )
 
 

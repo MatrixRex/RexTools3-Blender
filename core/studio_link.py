@@ -5,7 +5,7 @@ fresh token, so the studio pairs on its own. Security: binds 127.0.0.1 only, che
 the token (X-Link-Token). Anything touching bpy runs on Blender's main thread through a timer queue.
 
   GET  /link/hello            Blender version and the open file
-  POST /link/load_images      {"items": [{"key", "name", "image", "polycount", "target", "views"}]} -> {"images": [{"key", "image"|"error"}]}
+  POST /link/load_images      {"items": [{"key", "name", "image", "polycount", "target", "views", "generate"}]} -> {"images": [{"key", "image", "task"?|"error"}]}
                               (loads them; the last one becomes AI 3D Studio's input. Nothing is generated.)
   POST /link/image_to_3d      {"items": [...]} -> {"tasks": [{"key", "task"|"error"}]} (queues generation; older studios)
   GET  /link/status?tasks=a,b {"tasks": {id: {"status", "progress", "message", "error"}}}

@@ -1,4 +1,4 @@
-"""Studio Link: lets the standalone Asset Studio app send approved images to AI 3D Studio (Meshy).
+"""Studio Link: lets the standalone Artex app send approved images to AI 3D Studio (Meshy).
 
 A tiny localhost server inside Blender. On start it writes %APPDATA%/AssetStudio/link.json with its port and a
 fresh token, so the studio pairs on its own. Security: binds 127.0.0.1 only, checks the Host header and needs

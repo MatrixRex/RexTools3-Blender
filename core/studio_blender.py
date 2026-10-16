@@ -120,11 +120,11 @@ def load_images(items):
             out.append({"key": key, "name": name, "error": str(e)[:300]})
     _redraw()
     if started:
-        notify.info(f"Asset Studio: started {started} model{'s' if started > 1 else ''} in AI 3D Studio")
+        notify.info(f"Artex: started {started} model{'s' if started > 1 else ''} in AI 3D Studio")
     elif loaded:
         where = "UV+Tex reference" if last[0] == "texture" else "input"
         extra = f" with {last[1]} views" if last[1] else ""
-        notify.info(f"Asset Studio: {loaded} image{'s' if loaded > 1 else ''} ready as AI 3D Studio {where}{extra}. Press Generate when ready")
+        notify.info(f"Artex: {loaded} image{'s' if loaded > 1 else ''} ready as AI 3D Studio {where}{extra}. Press Generate when ready")
     return out
 
 
@@ -168,5 +168,5 @@ def image_to_3d(items):
             out.append({"key": key, "name": name, "error": str(e)[:300]})
     queued = sum(1 for r in out if r.get("task"))
     if queued:
-        notify.info(f"Asset Studio: queued {queued} model{'s' if queued > 1 else ''} in AI 3D Studio")
+        notify.info(f"Artex: queued {queued} model{'s' if queued > 1 else ''} in AI 3D Studio")
     return out

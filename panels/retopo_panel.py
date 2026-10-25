@@ -33,3 +33,7 @@ class RexTools3RetopoPanel(bpy.types.Panel):
         col = draw_section(self.layout, "Plane Grid Retopo", icon='MESH_GRID')
         col.label(text="Hollow boxes, recesses, L-shapes")
         draw_call_to_action(col, "rextools3.plane_grid_retopo", "Plane Grid Retopo", icon='MOD_REMESH')
+
+        col = draw_section(self.layout, "Region Retopo", icon='MOD_DECIM')
+        col.label(text="Baking lows: wraps the silhouette")
+        draw_call_to_action(col, "rextools3.region_retopo", "Region Retopo", icon='MOD_REMESH')

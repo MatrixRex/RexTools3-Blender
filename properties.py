@@ -1922,6 +1922,102 @@ class EngineVertexStatsProperties(PropertyGroup):
     count: IntProperty(default=0)
 
 
+def update_view_edit_projection(self, context):
+    from .core import view_edit_session
+    view_edit_session.schedule_reproject()
+
+
+def update_view_edit_edge(self, context):
+    from .core import edit_layer
+    edit_layer.set_edge(self.edge_grow, self.edge_softness)
+
+
+def update_view_edit_opacity(self, context):
+    from .core import edit_layer
+    edit_layer.set_opacity(self.layer_opacity)
+
+
+class Rextools3ViewEditProperties(PropertyGroup):
+    mode: EnumProperty(
+        name="Mask",
+        items=[
+            ('SCREEN', "Screen", "Paint the mask on the viewport; one view is regenerated"),
+            ('SURFACE', "Grid", "Paint the mask on the mesh; several views around it are regenerated together "
+                                "in one grid image (one request)"),
+            ('SEQUENTIAL', "Sequential", "Paint the mask on the mesh; views around it are regenerated one after "
+                                         "another, each continuing the last (one request per view)"),
+        ],
+        default='SCREEN',
+    )
+    grid_views: EnumProperty(
+        name="Views",
+        items=[('3', "3 Views", "Three cameras around the masked area"),
+               ('4', "4 Views", "Four cameras around the masked area")],
+        default='4',
+    )
+    keep_mask: BoolProperty(name="Continue Last Mask", default=False,
+                            description="Paint Mask on Mesh keeps the mask the last edit used (off: a new edit "
+                                        "starts from an empty mask)")
+    layer_opacity: FloatProperty(name="Opacity", default=1.0, min=0.0, max=1.0, subtype='FACTOR',
+                                 update=update_view_edit_opacity,
+                                 description="How strongly the edit shows over the texture")
+    mask_margin: FloatProperty(name="Blend Margin", default=0.05, min=0.0, soft_max=0.5, unit='LENGTH',
+                               description="Extra band around the painted mask, measured on the surface, that "
+                                           "the AI also repaints so the edit blends into the rest of the model. "
+                                           "Used when generating")
+    edge_grow: FloatProperty(name="Edge Grow", default=0.0, min=0.0, max=1.0, subtype='FACTOR',
+                             update=update_view_edit_edge,
+                             description="Moves the mask edge outwards, as a share of the Blend Margin")
+    edge_softness: FloatProperty(name="Edge Softness", default=0.3, min=0.0, max=1.0, subtype='FACTOR',
+                                 update=update_view_edit_edge,
+                                 description="Width of the smooth fade across the mask edge, as a share of the "
+                                             "Blend Margin")
+    fill_hidden: BoolProperty(name="Fill Hidden Areas", default=True, update=update_view_edit_projection,
+                              description="Masked areas the cameras do not reach (deep cracks, undersides) get the "
+                                          "edit's colour from around them. Off: they keep the texture, and Depth / "
+                                          "Fade decide how far the edit reaches")
+    mask_resolution: EnumProperty(
+        name="Mask Resolution",
+        items=[('1024', "1K", ""), ('2048', "2K", ""), ('4096', "4K", "")],
+        default='2048',
+    )
+    prompt: StringProperty(
+        name="Prompt",
+        description="What to paint inside the mask",
+        default="",
+    )
+    reference_image: PointerProperty(
+        name="Style Reference",
+        type=bpy.types.Image,
+        description="Optional image sent along as a style reference (e.g. the concept the model was made from)",
+    )
+    quality: EnumProperty(
+        name="Quality",
+        items=[
+            ('LOW', "Low", "Fastest (about 40 s)"),
+            ('MEDIUM', "Medium", "Balanced"),
+            ('HIGH', "High", "Best detail, can take minutes"),
+        ],
+        default='MEDIUM',
+    )
+    image_model: StringProperty(name="Image Model", default="gpt-image-2",
+                                description="Thundercloud image model")
+    chat_model: StringProperty(name="Chat Model", default="gpt-6.1-sol",
+                               description="Thundercloud chat model that drives the image tool")
+    brush_size: IntProperty(name="Brush Size", default=40, min=4, max=600, subtype='PIXEL',
+                            description="Mask brush radius in screen pixels")
+    isolate: BoolProperty(name="Isolate Object", default=True,
+                          description="Hide other objects while rendering the view, so only the target is sent")
+    depth: FloatProperty(name="Depth", update=update_view_edit_projection, default=0.03, min=0.0, soft_max=1.0, unit='LENGTH',
+                         description="How far behind the visible surface the edit still lands at full strength")
+    depth_feather: FloatProperty(name="Depth Fade", update=update_view_edit_projection, default=0.08, min=0.001, soft_max=1.0, unit='LENGTH',
+                                 description="Distance over which the edit fades out behind the depth limit")
+    angle_start: FloatProperty(name="Fade Start", update=update_view_edit_projection, default=40.0, min=0.0, max=89.0, subtype='FACTOR',
+                               description="Surfaces turned further away than this (degrees) start to fade")
+    angle_end: FloatProperty(name="Fade End", update=update_view_edit_projection, default=75.0, min=1.0, max=90.0, subtype='FACTOR',
+                             description="Surfaces turned further away than this (degrees) get nothing")
+
+
 def register_properties():
     wm = bpy.types.WindowManager
     wm.modal_x = IntProperty(name="Mouse X", default=0)
@@ -1932,6 +2028,7 @@ def register_properties():
     bpy.types.Scene.rex_marmoset_bridge_props = PointerProperty(type=Rextools3MarmosetBridgeProperties)
     bpy.types.Scene.rex_ai_web_bridge_props   = PointerProperty(type=Rextools3AIWebBridgeProperties)
     bpy.types.Scene.rex_meshy_props           = PointerProperty(type=Rextools3MeshyProperties)
+    bpy.types.Scene.rex_view_edit_props       = PointerProperty(type=Rextools3ViewEditProperties)
 
     wm.select_similar_threshold   = FloatProperty(name="Threshold", default=0.0, min=0.0, max=1.0)
     wm.clear_inner_uv_area_seam   = BoolProperty(name="Clear Inner", default=False)
@@ -1973,6 +2070,7 @@ def unregister_properties():
     del bpy.types.Scene.rex_marmoset_bridge_props
     del bpy.types.Scene.rex_ai_web_bridge_props
     del bpy.types.Scene.rex_meshy_props
+    del bpy.types.Scene.rex_view_edit_props
 
     del wm.select_similar_threshold
     del wm.clear_inner_uv_area_seam

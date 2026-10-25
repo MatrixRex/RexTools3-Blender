@@ -347,6 +347,12 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
         subtype='DIR_PATH',
         update=update_meshy_cache_dir,
     )
+    ai_notify_on_finish: BoolProperty(
+        name="Notify When Queue Finishes",
+        description="Send a desktop notification (and flash Blender on the taskbar) when every AI 3D Studio "
+                    "task in the queue has finished",
+        default=True,
+    )
     meshy_use_local_cache: BoolProperty(
         name="Use Local Blend Cache",
         description="Store Meshy models, textures, and reference images in a 'rextools_meshy' folder next to the saved .blend file",

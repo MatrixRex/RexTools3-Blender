@@ -268,6 +268,7 @@ def _meshy_task_timer():
                         size_mb = os.path.getsize(result_path) / (1024 * 1024)
                         props.last_result_size = f"{size_mb:.2f} MB"
             except Exception as e:
+                task["import_failed"] = True
                 notify.error(f"Error importing '{task['title']}': {str(e)}")
             finally:
                 _clean_task_temp_files(task)
@@ -309,6 +310,7 @@ def _meshy_task_timer():
         return 0.5  # Check again in 0.5s
 
     # 4. No active tasks remain
+    _notify_batch_finished()
     if props:
         props.is_processing = False
         props.task_progress = 0
@@ -319,6 +321,30 @@ def _meshy_task_timer():
     _redraw_all_areas()
     _TIMER_REGISTERED = False
     return None
+
+def _notify_enabled() -> bool:
+    addon_name = ".".join(__package__.split(".")[:3]) if __package__ and __package__.startswith("bl_ext.") else (__package__.partition('.')[0] if __package__ else "RexTools3")
+    entry = bpy.context.preferences.addons.get(addon_name)
+    return bool(getattr(getattr(entry, "preferences", None), "ai_notify_on_finish", True))
+
+
+def _notify_batch_finished():
+    """Once the queue drains, send one desktop notification summing up the tasks that ended since the last one."""
+    ended = [t for t in TASK_QUEUE if t.get("status") in ("COMPLETED", "FAILED") and not t.get("summarized")]
+    for t in ended:
+        t["summarized"] = True
+    if not ended or not _notify_enabled():
+        return
+    ok = [t for t in ended if t.get("status") == "COMPLETED" and not t.get("import_failed")]
+    failed = len(ended) - len(ok)
+    if len(ended) == 1:
+        title = ok[0]["title"] if ok else f"Failed: {ended[0]['title']}"
+    else:
+        title = f"{len(ok)} of {len(ended)} tasks done"
+    body = "AI 3D Studio queue finished." + (f" {failed} failed, see Blender." if failed else "")
+    from . import desktop_notify
+    desktop_notify.send(f"RexTools3: {title}", body)
+
 
 def _clean_temp_files():
     """Remove any temporary files tracked in TASK_STATE."""

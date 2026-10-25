@@ -452,6 +452,7 @@ class RexTools3MeshyPanel(Panel):
         if not getattr(prefs, "meshy_use_local_cache", True):
             box_acc.prop(prefs, "meshy_cache_dir", text="Custom Cache Dir")
         box_acc.label(text="Saved to ~/.rextools3/config.json", icon='CHECKMARK')
+        box_acc.prop(prefs, "ai_notify_on_finish", text="Notify When Queue Finishes")
 
         layout.separator(factor=0.3)
 

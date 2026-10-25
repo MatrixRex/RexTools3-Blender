@@ -779,6 +779,38 @@ def _sync_meshy_reference_image(self, context):
     self.retexture_blender_image = self.blender_image
 
 
+def _sync_meshy_view_slot(self, context):
+    """Copy a model extra-view image to the matching retexture view slot, like the main image."""
+    path = self.path_from_id()  # e.g. "rex_meshy_props.mv_left"
+    if not path.startswith("rex_meshy_props.mv_"):
+        return
+    props = self.id_data.rex_meshy_props
+    target = getattr(props, "retex_" + path.rsplit(".", 1)[-1], None)
+    if target is None:
+        return
+    if target.filepath != self.filepath:
+        target.filepath = self.filepath
+    if target.image != self.image:
+        target.image = self.image
+
+
+class Rextools3MeshyViewSlot(PropertyGroup):
+    """One extra reference view. Uses the same source type (disk file / Blender image) as the main image."""
+    filepath: StringProperty(
+        name="Image Path",
+        description="Reference image of this side of the object",
+        default="",
+        subtype='FILE_PATH',
+        update=_sync_meshy_view_slot
+    )
+    image: PointerProperty(
+        name="Image",
+        type=bpy.types.Image,
+        description="Image datablock showing this side of the object",
+        update=_sync_meshy_view_slot
+    )
+
+
 class Rextools3MeshyQueueItem(PropertyGroup):
     task_id: StringProperty(name="Task ID", default="")
     title: StringProperty(name="Title", default="")
@@ -870,6 +902,15 @@ class Rextools3MeshyProperties(PropertyGroup):
         description="Image datablock from Blender",
         update=_sync_meshy_reference_image
     )
+    use_multiview: BoolProperty(
+        name="Multi-View",
+        description="Add up to 3 more views of the object. The main image becomes the front view. "
+                    "Meshy only; not available with Smart Topology T2",
+        default=False
+    )
+    mv_left: PointerProperty(type=Rextools3MeshyViewSlot)
+    mv_back: PointerProperty(type=Rextools3MeshyViewSlot)
+    mv_right: PointerProperty(type=Rextools3MeshyViewSlot)
     topology: EnumProperty(
         name="Topology",
         description="Target polygon topology type",
@@ -933,6 +974,11 @@ class Rextools3MeshyProperties(PropertyGroup):
         items=_meshy_mesh_res_items,
         default=1  # 4K
     )
+    model_name: StringProperty(
+        name="Name",
+        description="Name for the generated object. Leave empty to use the reference image's name",
+        default=""
+    )
     generation_mode: EnumProperty(
         name="Generation Mode",
         description="Model type and AI model to use for mesh generation",
@@ -991,6 +1037,15 @@ class Rextools3MeshyProperties(PropertyGroup):
         type=bpy.types.Image,
         description="Image datablock from Blender"
     )
+    retexture_use_multiview: BoolProperty(
+        name="Multi-View",
+        description="Add up to 3 more views of the object. The main reference becomes the front view. "
+                    "Meshy only; uses the Meshy 7 model and ignores the text prompt",
+        default=False
+    )
+    retex_mv_left: PointerProperty(type=Rextools3MeshyViewSlot)
+    retex_mv_back: PointerProperty(type=Rextools3MeshyViewSlot)
+    retex_mv_right: PointerProperty(type=Rextools3MeshyViewSlot)
     text_style_prompt: StringProperty(
         name="Style Prompt",
         description="Optional descriptive prompt to steer texture look (e.g. 'rusted sci-fi armor')",

@@ -70,7 +70,7 @@ _GENERATION_MODE_MAP = {
 }
 
 
-def _run_image_to_mesh_worker(task, api_key, image_uri, topology, polycount, symmetry, should_texture, enable_pbr, generation_mode, cache_dir, texture_resolution="4k"):
+def _run_image_to_mesh_worker(task, api_key, image_uri, topology, polycount, symmetry, should_texture, enable_pbr, generation_mode, cache_dir, texture_resolution="4k", extra_view_uris=()):
     try:
         task["status_message"] = "Submitting task to Meshy..."
         task["progress"] = 5
@@ -79,19 +79,34 @@ def _run_image_to_mesh_worker(task, api_key, image_uri, topology, polycount, sym
 
         model_type, ai_model = _GENERATION_MODE_MAP.get(generation_mode, ("standard", "latest"))
 
-        task_id = meshy_client.create_image_to_3d_task(
-            api_key=api_key,
-            image_uri=image_uri,
-            model_type=model_type,
-            topology=topology,
-            target_polycount=polycount,
-            symmetry_mode=symmetry,
-            should_remesh=True,
-            should_texture=should_texture,
-            enable_pbr=enable_pbr,
-            ai_model=ai_model,
-            texture_resolution=texture_resolution
-        )
+        if extra_view_uris:
+            # Multi-view: main image is the front view, extras follow in any order
+            task_id = meshy_client.create_multi_image_to_3d_task(
+                api_key=api_key,
+                image_uris=[image_uri, *extra_view_uris],
+                topology=topology,
+                target_polycount=polycount,
+                should_texture=should_texture,
+                enable_pbr=enable_pbr,
+                ai_model=ai_model,
+                texture_resolution=texture_resolution
+            )
+            get_task = meshy_client.get_multi_image_to_3d_task
+        else:
+            task_id = meshy_client.create_image_to_3d_task(
+                api_key=api_key,
+                image_uri=image_uri,
+                model_type=model_type,
+                topology=topology,
+                target_polycount=polycount,
+                symmetry_mode=symmetry,
+                should_remesh=True,
+                should_texture=should_texture,
+                enable_pbr=enable_pbr,
+                ai_model=ai_model,
+                texture_resolution=texture_resolution
+            )
+            get_task = meshy_client.get_image_to_3d_task
         task["meshy_task_id"] = task_id
         TASK_STATE["task_id"] = task_id
 
@@ -100,7 +115,7 @@ def _run_image_to_mesh_worker(task, api_key, image_uri, topology, polycount, sym
             time.sleep(2.0)
             if task.get("status") == "CANCELLED":
                 break
-            res = meshy_client.get_image_to_3d_task(api_key, task_id)
+            res = get_task(api_key, task_id)
             status = res.get("status", "").upper()
             progress = res.get("progress", 0)
             task["progress"] = max(progress, task["progress"])
@@ -196,7 +211,7 @@ def _run_uv_unwrap_worker(task, api_key, glb_path, cache_dir):
 
 def _run_chained_unwrap_and_retexture_worker(
     task, api_key, glb_path, image_ref_uri, text_prompt, enable_pbr, remove_lighting, uv_mode, cache_dir, ai_model="latest",
-    texture_resolution="4k"
+    texture_resolution="4k", extra_view_uris=()
 ):
     try:
         # --- Stage 1: Dedicated UV Unwrap if requested ---
@@ -256,7 +271,8 @@ def _run_chained_unwrap_and_retexture_worker(
             remove_lighting=remove_lighting,
             is_task_id=is_task_id,
             ai_model=ai_model,
-            texture_resolution=texture_resolution
+            texture_resolution=texture_resolution,
+            multiview_uris=[image_ref_uri, *extra_view_uris] if extra_view_uris else None
         )
         task["meshy_task_id"] = retexture_id
 

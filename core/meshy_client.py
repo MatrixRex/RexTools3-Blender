@@ -267,6 +267,41 @@ def get_image_to_3d_task(api_key: str, task_id: str) -> dict:
     return _make_request(f"/image-to-3d/{task_id}", api_key, method="GET")
 
 
+def create_multi_image_to_3d_task(
+    api_key: str,
+    image_uris: list,
+    topology: str = "triangle",
+    target_polycount: int = 30000,
+    should_texture: bool = True,
+    enable_pbr: bool = True,
+    ai_model: str = "latest",
+    texture_resolution: str = "4k"
+) -> str:
+    """Submit a Multi-Image-to-3D task (1-4 views, first is the front). Returns task_id.
+
+    Not available for meshy-t2 (Smart Topology). symmetry_mode is deprecated on this endpoint.
+    """
+    payload = {
+        "image_urls": list(image_uris),
+        "ai_model": ai_model,
+        "should_remesh": True,
+        "topology": topology,
+        "target_polycount": int(target_polycount),
+        "should_texture": should_texture,
+        "enable_pbr": enable_pbr,
+    }
+    if should_texture:
+        payload["texture_resolution"] = texture_resolution
+
+    res = _make_request("/multi-image-to-3d", api_key, method="POST", data=payload)
+    return res.get("result", "")
+
+
+def get_multi_image_to_3d_task(api_key: str, task_id: str) -> dict:
+    """Get the current status of a Multi-Image-to-3D task."""
+    return _make_request(f"/multi-image-to-3d/{task_id}", api_key, method="GET")
+
+
 def create_uv_unwrap_task(
     api_key: str,
     model_uri_or_task_id: str,
@@ -300,9 +335,15 @@ def create_retexture_task(
     remove_lighting: bool = True,
     is_task_id: bool = False,
     ai_model: str = "latest",
-    texture_resolution: str = "4k"
+    texture_resolution: str = "4k",
+    multiview_uris: list = None
 ) -> str:
-    """Submit a Retexture task. Returns task_id."""
+    """Submit a Retexture task. Returns task_id.
+
+    multiview_uris (front first, up to 4) replaces the image/text style inputs and requires ai_model 'meshy-7'.
+    """
+    if multiview_uris:
+        ai_model = "meshy-7"
     payload = {
         "enable_original_uv": enable_original_uv,
         "enable_pbr": enable_pbr,
@@ -316,10 +357,13 @@ def create_retexture_task(
     else:
         payload["model_url"] = model_uri_or_task_id
 
-    if image_style_uri:
-        payload["image_style_url"] = image_style_uri
-    if text_style_prompt:
-        payload["text_style_prompt"] = text_style_prompt
+    if multiview_uris:
+        payload["multiview_image_urls"] = list(multiview_uris)
+    else:
+        if image_style_uri:
+            payload["image_style_url"] = image_style_uri
+        if text_style_prompt:
+            payload["text_style_prompt"] = text_style_prompt
 
     res = _make_request("/retexture", api_key, method="POST", data=payload)
     return res.get("result", "")

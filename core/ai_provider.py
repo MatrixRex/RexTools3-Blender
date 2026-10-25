@@ -22,6 +22,7 @@ class ImageTo3DSpec:
     texture: bool = True
     pbr: bool = True
     # Meshy only
+    extra_image_paths: tuple = ()    # multi-view: left/back/right; image_path is the front
     mode: str = "SMART_T2"
     texture_resolution: str = "4k"
     # Tripo only
@@ -48,6 +49,7 @@ class TextureSpec:
     uv_mode: str = "NEW_UNWRAP"      # 'NEW_UNWRAP' | 'PRESERVE' | 'LEGACY_AUTO'
     resolution: str = "4k"
     ai_model: str = "latest"         # Meshy only
+    extra_image_paths: tuple = ()    # Meshy only, multi-view: left/back/right; image_path is the front
     texture_quality: str = "detailed"  # Tripo only
     name: str = "model"
 

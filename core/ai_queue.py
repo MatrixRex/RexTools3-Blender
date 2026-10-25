@@ -72,7 +72,8 @@ def _dispatch_task_queue():
             t.start()
 
 
-def _queue_task(title: str, task_type: str, worker_target, worker_args, target_obj_name="", replace_selected=True, temp_files=None):
+def _queue_task(title: str, task_type: str, worker_target, worker_args, target_obj_name="", replace_selected=True, temp_files=None,
+                result_name=""):
     """Enqueue a new task and dispatch worker threads if slots are available."""
     global _TIMER_REGISTERED
     task_id = f"task_{int(time.time() * 1000)}_{len(TASK_QUEUE)}"
@@ -86,6 +87,7 @@ def _queue_task(title: str, task_type: str, worker_target, worker_args, target_o
         "meshy_task_id": "",
         "target_obj_name": target_obj_name,
         "replace_selected": replace_selected,
+        "result_name": result_name,
         "result_filepath": "",
         "temp_files": list(temp_files or []),
         "error": None,
@@ -234,6 +236,10 @@ def _meshy_task_timer():
                             target_name,
                             replace_selected=False
                         )
+                        result_name = task.get("result_name", "")
+                        if result_name:
+                            new_mesh.name = result_name
+                            new_mesh.data.name = result_name
                         if props:
                             props.last_imported_object = new_mesh.name
                         notify.success(f"Generated 3D mesh '{new_mesh.name}' imported!")

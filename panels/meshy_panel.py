@@ -41,6 +41,39 @@ def _clear_preview_cache():
     _preview_collections.clear()
 
 
+_EXTRA_VIEWS = (("left", "Left View"), ("back", "Back View"), ("right", "Right View"))
+
+
+def _draw_multiview(layout, props, toggle_attr, source_attr, slot_prefix):
+    """Collapsible Multi-View section: up to 3 extra views next to the main (front) image."""
+    expanded = getattr(props, toggle_attr)
+    box = layout.box()
+    box.prop(
+        props, toggle_attr,
+        text="Multi-View",
+        icon='DISCLOSURE_TRI_DOWN' if expanded else 'DISCLOSURE_TRI_RIGHT',
+        emboss=False
+    )
+    if not expanded:
+        return
+
+    box.label(text="Main image = Front view", icon='INFO')
+    for side, title in _EXTRA_VIEWS:
+        slot = getattr(props, f"{slot_prefix}{side}")
+        col = box.column(align=True)
+        col.label(text=f"{title}:", icon='IMAGE_REFERENCE')
+        if getattr(props, source_attr) == 'FILE':
+            col.prop(slot, "filepath", text="")
+            if slot.filepath:
+                icon_id = _get_file_preview_icon(slot.filepath)
+                if icon_id:
+                    col.template_icon(icon_value=icon_id, scale=4.0)
+        else:
+            col.template_ID(slot, "image", open="image.open")
+            if slot.image:
+                col.template_icon(icon_value=slot.image.preview_ensure().icon_id, scale=4.0)
+
+
 class RexTools3MeshyPanel(Panel):
     bl_label = "AI 3D Studio"
     bl_idname = "VIEW3D_PT_rextools3_meshy"
@@ -189,8 +222,9 @@ class RexTools3MeshyPanel(Panel):
         # TAB 1: MODEL (Image to Mesh)
         # ===================================================================
         if props.active_tab == 'IMAGE_TO_MESH':
+            use_mv = props.use_multiview and not is_tripo
             box_src = layout.box()
-            box_src.label(text="Source Image:", icon='IMAGE')
+            box_src.label(text="Front View:" if use_mv else "Source Image:", icon='IMAGE')
             row_src = box_src.row(align=True)
             row_src.prop(props, "image_source", expand=True)
 
@@ -207,6 +241,11 @@ class RexTools3MeshyPanel(Panel):
                     rows=3, cols=8, hide_buttons=False
                 )
 
+            if not is_tripo:
+                _draw_multiview(layout, props, "use_multiview", "image_source", "mv_")
+                if use_mv and props.generation_mode == "SMART_T2":
+                    layout.label(text="Multi-View needs a Standard mode", icon='ERROR')
+
             layout.separator(factor=0.3)
 
             box_set = layout.box()
@@ -214,6 +253,8 @@ class RexTools3MeshyPanel(Panel):
             col_set = box_set.column(align=True)
             col_set.use_property_split = True
             col_set.use_property_decorate = False
+
+            col_set.prop(props, "model_name", text="Name", placeholder="Reference image name")
 
             if is_tripo:
                 col_set.prop(props, "tripo_model_version", text="Version")
@@ -289,8 +330,9 @@ class RexTools3MeshyPanel(Panel):
 
             layout.separator(factor=0.3)
 
+            use_retex_mv = props.retexture_use_multiview and not is_tripo
             box_style = layout.box()
-            box_style.label(text="Texture Reference:", icon='IMAGE')
+            box_style.label(text="Front View:" if use_retex_mv else "Texture Reference:", icon='IMAGE')
             row_rsrc = box_style.row(align=True)
             row_rsrc.prop(props, "retexture_image_source", expand=True)
 
@@ -311,14 +353,21 @@ class RexTools3MeshyPanel(Panel):
                 row_opt.prop(props, "remove_lighting", text="Delight")
                 box_style.prop(props, "tripo_texture_quality", text="Quality")
             else:
-                box_style.prop(props, "text_style_prompt", text="Prompt")
+                _draw_multiview(box_style, props, "retexture_use_multiview", "retexture_image_source", "retex_mv_")
+
+                # Meshy multi-view retexture ignores the prompt and always runs on Meshy 7
+                if not use_retex_mv:
+                    box_style.prop(props, "text_style_prompt", text="Prompt")
 
                 row_opt = box_style.row()
                 row_opt.prop(props, "retexture_enable_pbr", text="PBR Maps")
                 row_opt.prop(props, "remove_lighting", text="Delight")
 
                 row_model = box_style.row()
-                row_model.prop(props, "retexture_ai_model", text="AI Model")
+                if use_retex_mv:
+                    row_model.label(text="AI Model: Meshy 7 (Multi-View)")
+                else:
+                    row_model.prop(props, "retexture_ai_model", text="AI Model")
                 box_style.prop(props, "retexture_resolution", text="Resolution")
 
             layout.separator(factor=0.5)

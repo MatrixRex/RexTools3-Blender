@@ -47,6 +47,32 @@ def _resolve_image(props, source_attr, path_attr, image_attr, prefix, cache_dir,
     return saved, name
 
 
+def _resolve_extra_views(props, source_attr, slot_prefix, prefix, cache_dir):
+    """Copy the filled multi-view slots (left/back/right) into the cache. Empty slots are skipped.
+    Returns a tuple of cached paths, or None if a filled slot could not be read."""
+    source = getattr(props, source_attr)
+    paths = []
+    for side in ("left", "back", "right"):
+        slot = getattr(props, f"{slot_prefix}{side}")
+        filepath = bpy.path.abspath(slot.filepath) if slot.filepath else ""
+        if source == 'FILE' and not filepath:
+            continue
+        if source != 'FILE' and not slot.image:
+            continue
+        saved = _save_reference_image(
+            source_type=source,
+            filepath=filepath,
+            blender_image=slot.image,
+            cache_dir=cache_dir,
+            prefix=f"{prefix}_{side}",
+        )
+        if not saved or not os.path.isfile(saved):
+            notify.error(f"Could not read the {side.capitalize()} view image.")
+            return None
+        paths.append(saved)
+    return tuple(paths)
+
+
 class REXTOOLS3_OT_meshy_check_balance(Operator):
     """Check the active AI provider's account credit balance"""
     bl_idname = "rextools3.meshy_check_balance"
@@ -116,9 +142,16 @@ class REXTOOLS3_OT_meshy_image_to_mesh(Operator):
         image_path, ref_name = resolved
 
         is_tripo = provider.key == "TRIPO"
+        model_name = props.model_name.strip() or os.path.splitext(ref_name)[0]
+        extra_paths = ()
+        if props.use_multiview and not is_tripo:
+            extra_paths = _resolve_extra_views(props, "image_source", "mv_", "ref_mesh", cache_dir)
+            if extra_paths is None:
+                return {'CANCELLED'}
         is_smart = (not is_tripo) and props.generation_mode == "SMART_T2"
         spec = ImageTo3DSpec(
             image_path=image_path,
+            extra_image_paths=extra_paths,
             polycount=props.polycount_smart if is_smart else props.polycount_standard,
             topology=props.topology,
             symmetry=props.symmetry_mode,
@@ -129,7 +162,7 @@ class REXTOOLS3_OT_meshy_image_to_mesh(Operator):
             model_version=props.tripo_model_version,
             texture_quality=props.tripo_texture_quality,
             delight=True,
-            name=os.path.splitext(ref_name)[0],
+            name=model_name,
         )
         try:
             worker, args = provider.image_to_3d(session, spec, cache_dir)
@@ -137,14 +170,15 @@ class REXTOOLS3_OT_meshy_image_to_mesh(Operator):
             notify.error(str(e))
             return {'CANCELLED'}
 
-        task_title = f"Model: {ref_name}"
+        task_title = f"Model: {model_name}"
         _queue_task(
             title=task_title,
             task_type='IMAGE_TO_MESH',
             worker_target=worker,
             worker_args=args,
             target_obj_name="",
-            replace_selected=False
+            replace_selected=False,
+            result_name=model_name
         )
 
         notify.info(f"Queued '{task_title}' for {provider.label} 3D generation.")
@@ -247,6 +281,13 @@ class REXTOOLS3_OT_meshy_retexture(Operator):
             return {'CANCELLED'}
         image_path, _ = resolved
 
+        extra_paths = ()
+        if props.retexture_use_multiview and provider.key == "MESHY":
+            extra_paths = _resolve_extra_views(
+                props, "retexture_image_source", "retex_mv_", "ref_texture", cache_dir)
+            if extra_paths is None:
+                return {'CANCELLED'}
+
         temp_glb = os.path.join(cache_dir, f"export_retex_{int(time.time()*1000)}.glb")
         try:
             _export_temp_glb(obj, temp_glb)
@@ -263,6 +304,7 @@ class REXTOOLS3_OT_meshy_retexture(Operator):
             uv_mode=props.uv_mode,
             resolution=props.retexture_resolution,
             ai_model=props.retexture_ai_model,
+            extra_image_paths=extra_paths,
             texture_quality=props.tripo_texture_quality,
             name=obj.name,
         )

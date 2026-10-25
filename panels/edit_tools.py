@@ -27,7 +27,8 @@ class REXTools3EditToolsPanel(bpy.types.Panel):
         except Exception:
             prefs = None
 
-        if not prefs or prefs.enable_tool_angle_loop_select or prefs.enable_tool_thin_walls:
+        if (not prefs or prefs.enable_tool_angle_loop_select or prefs.enable_tool_thin_walls
+                or prefs.enable_tool_hidden_faces):
             box = layout.box()
             box.label(text="Selection", icon='RESTRICT_SELECT_OFF')
             if not prefs or prefs.enable_tool_angle_loop_select:
@@ -39,6 +40,13 @@ class REXTools3EditToolsPanel(bpy.types.Panel):
                 row = col.row(align=True)
                 for side, text in (('INNER', "Inner"), ('OUTER', "Outer"), ('BOTH', "Both")):
                     row.operator("rextools3.select_thin_walls", text=text).side = side
+
+            if not prefs or prefs.enable_tool_hidden_faces:
+                col = box.column(align=True)
+                col.label(text="Hidden Faces", icon='HIDE_ON')
+                row = col.row(align=True)
+                for mode, text in (('SPHERE', "Sphere"), ('HEMISPHERE', "Hemisphere")):
+                    row.operator("rextools3.select_hidden_faces", text=text).mode = mode
 
         if not prefs or prefs.enable_tool_subdivide_tube:
             box = layout.box()

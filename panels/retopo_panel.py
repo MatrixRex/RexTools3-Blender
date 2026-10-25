@@ -26,7 +26,10 @@ class RexTools3RetopoPanel(bpy.types.Panel):
         col.label(text="Crates, boxes, square pillars")
         draw_call_to_action(col, "rextools3.box_retopo", "Box Retopo", icon='MOD_REMESH')
 
-
         col = draw_section(self.layout, "Loop Retopo", icon='MESH_CYLINDER')
         col.label(text="Pillars, columns, statues, vases")
         draw_call_to_action(col, "rextools3.loop_retopo", "Loop Retopo", icon='MOD_REMESH')
+
+        col = draw_section(self.layout, "Plane Grid Retopo", icon='MESH_GRID')
+        col.label(text="Hollow boxes, recesses, L-shapes")
+        draw_call_to_action(col, "rextools3.plane_grid_retopo", "Plane Grid Retopo", icon='MOD_REMESH')

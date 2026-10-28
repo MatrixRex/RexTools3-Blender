@@ -54,7 +54,8 @@ def _autostart():
 
 
 def register():
-    bpy.app.timers.register(_autostart, first_interval=1.0)
+    # Persistent: opening Blender on a .blend loads the file before the timer fires, and a load drops other timers.
+    bpy.app.timers.register(_autostart, first_interval=1.0, persistent=True)
 
 
 def unregister():

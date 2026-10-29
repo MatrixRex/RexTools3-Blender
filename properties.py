@@ -2073,6 +2073,40 @@ class Rextools3ViewEditProperties(PropertyGroup):
                              description="Surfaces turned further away than this (degrees) get nothing")
 
 
+class Rextools3DrawRetopoProperties(PropertyGroup):
+    draw_mode: EnumProperty(
+        name="Draw",
+        items=[('RECT', "Quad", "Click four corners for a quad grid patch, then drag corners or scroll over a "
+                                "side to change its cuts before accepting it (key 1)"),
+               ('STRIP', "Strip", "Draw a stroke for a strip of quads along it (key 2)"),
+               ('LASSO', "Lasso", "Draw a closed shape and fill it with quads (key 3)")],
+        default='RECT',
+    )
+    strip_width: FloatProperty(name="Strip Width", default=0.15, min=0.0005, soft_max=2.0, unit='LENGTH',
+                               description="Width of strips. The mouse wheel changes it while drawing a strip")
+    edge_length: FloatProperty(name="Edge Length", default=0.05, min=0.0005, soft_max=1.0, unit='LENGTH',
+                               description="Target edge length of new patches; sets a quad's starting cuts. The "
+                                           "mouse wheel changes it while dragging a strip or lasso")
+    relax_steps: IntProperty(name="Patch Relax", default=4, min=0, max=30,
+                             description="Smoothing passes on a new patch, evening out the stretching on slopes")
+    project_angle: FloatProperty(name="Project Limit", default=80.0, min=30.0, max=89.0, subtype='FACTOR',
+                                 description="New points are projected from the view onto the surface. Where the "
+                                             "surface turns further from the view than this (degrees), they snap "
+                                             "to the nearest surface instead")
+    weld: FloatProperty(name="Weld", default=0.5, min=0.0, max=1.5, subtype='FACTOR',
+                        description="New patch borders merge into open borders closer than this, as a share of "
+                                    "the edge length")
+    offset: FloatProperty(name="Surface Offset", default=0.0, min=0.0, soft_max=0.05, unit='LENGTH',
+                          description="Lift new and relaxed vertices off the high poly along its normal")
+    lift_curves: BoolProperty(name="Lift Over Curves", default=True,
+                              description="Raise vertices on curved areas so the faces between them sit on the "
+                                          "surface instead of cutting under it")
+    brush_radius: IntProperty(name="Brush Radius", default=60, min=5, max=600, subtype='PIXEL',
+                              description="Relax and erase brush radius in screen pixels ([ and ] while drawing)")
+    brush_strength: FloatProperty(name="Relax Strength", default=0.5, min=0.05, max=1.0, subtype='FACTOR',
+                                  description="How far the relax brush moves vertices per mouse move")
+
+
 def register_properties():
     wm = bpy.types.WindowManager
     wm.modal_x = IntProperty(name="Mouse X", default=0)
@@ -2084,6 +2118,7 @@ def register_properties():
     bpy.types.Scene.rex_ai_web_bridge_props   = PointerProperty(type=Rextools3AIWebBridgeProperties)
     bpy.types.Scene.rex_meshy_props           = PointerProperty(type=Rextools3MeshyProperties)
     bpy.types.Scene.rex_view_edit_props       = PointerProperty(type=Rextools3ViewEditProperties)
+    bpy.types.Scene.rex_draw_retopo_props     = PointerProperty(type=Rextools3DrawRetopoProperties)
 
     wm.select_similar_threshold   = FloatProperty(name="Threshold", default=0.0, min=0.0, max=1.0)
     wm.clear_inner_uv_area_seam   = BoolProperty(name="Clear Inner", default=False)
@@ -2126,6 +2161,7 @@ def unregister_properties():
     del bpy.types.Scene.rex_ai_web_bridge_props
     del bpy.types.Scene.rex_meshy_props
     del bpy.types.Scene.rex_view_edit_props
+    del bpy.types.Scene.rex_draw_retopo_props
 
     del wm.select_similar_threshold
     del wm.clear_inner_uv_area_seam

@@ -26,13 +26,12 @@ def _seg_dist(p, a, b):
     return (p - (a + ab * t)).length, t
 
 
-class REXTOOLS3_OT_draw_retopo(DrawRetopoOverlay, Operator):
-    """Draw retopology onto the other visible meshes. Click four corners for a quad patch (1), then drag corners,
-drag a side to bend it or scroll over it to change its cuts, then press Create; or drag a strip (2) or a lasso (3).
-Shift+drag relaxes, Ctrl+drag erases"""
-    bl_idname = "rextools3.draw_retopo"
-    bl_label = "Draw Retopo"
-    bl_options = {'REGISTER', 'UNDO'}
+class DrawRetopoModal(DrawRetopoOverlay):
+    """The Draw Retopo modal, shared by the operators that run it.
+
+    A plain mixin: Blender can't register a subclass of an already registered
+    operator, so each operator takes this with Operator instead.
+    """
 
     @classmethod
     def poll(cls, context):
@@ -535,6 +534,15 @@ Shift+drag relaxes, Ctrl+drag erases"""
             snap.free()
             bpy.data.meshes.remove(tmp)
         bpy.ops.ed.undo_push(message="Draw Retopo Undo")
+
+
+class REXTOOLS3_OT_draw_retopo(DrawRetopoModal, Operator):
+    """Draw retopology onto the other visible meshes. Click four corners for a quad patch (1), then drag corners,
+drag a side to bend it or scroll over it to change its cuts, then press Create; or drag a strip (2) or a lasso (3).
+Shift+drag relaxes, Ctrl+drag erases"""
+    bl_idname = "rextools3.draw_retopo"
+    bl_label = "Draw Retopo"
+    bl_options = {'REGISTER', 'UNDO'}
 
 
 def register():

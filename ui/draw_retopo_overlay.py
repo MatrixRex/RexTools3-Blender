@@ -1,6 +1,6 @@
 """Draw Retopo viewport overlay: grid previews, quad handles, the Create button and the hint strip.
 
-A mixin for REXTOOLS3_OT_draw_retopo; it reads the operator's state and draws it.
+A mixin for DrawRetopoModal; it reads the operator's state and draws it.
 """
 import blf
 import gpu

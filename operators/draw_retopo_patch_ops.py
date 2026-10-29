@@ -1,11 +1,12 @@
 import bmesh
+from bpy.types import Operator
 
 from ..core import notify
 from ..core.draw_retopo_patch import pick_patch
-from .draw_retopo_ops import REXTOOLS3_OT_draw_retopo
+from .draw_retopo_ops import DrawRetopoModal
 
 
-class REXTOOLS3_OT_tweak_retopo_patch(REXTOOLS3_OT_draw_retopo):
+class REXTOOLS3_OT_tweak_retopo_patch(DrawRetopoModal, Operator):
     """Tweak the selected rectangle of quads like a new Draw Retopo quad: drag corners, drag a side to bend it,
 scroll over a side to change its cuts, then press Apply. Faces around the patch stretch to follow its sides;
 a changed cut count on a side joined to them collapses into its vertices with triangles"""

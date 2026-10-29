@@ -3,8 +3,10 @@ import bpy
 import numpy as np
 from bpy.types import Operator
 from mathutils import Vector
+from mathutils.geometry import intersect_line_plane
 
 from ..core import draw_retopo, draw_retopo_shapes, notify
+from ..core.draw_retopo_patch import Plan, apply_patch
 from ..core.draw_retopo_quad import QuadBuilder, is_open_vert
 from ..ui.draw_retopo_overlay import MODE_NAMES as _MODE_NAMES, PICK_PX as _PICK_PX, DrawRetopoOverlay
 
@@ -18,14 +20,15 @@ _UNDO_LIMIT = 50
 _MODE_KEYS = {'ONE': 'RECT', 'TWO': 'STRIP', 'THREE': 'LASSO'}
 
 def _seg_dist(p, a, b):
+    """Distance from p to segment ab, and how far along it (0..1) the closest point is."""
     ab = b - a
     t = 0.0 if ab.length_squared == 0 else max(0.0, min(1.0, (p - a).dot(ab) / ab.length_squared))
-    return (p - (a + ab * t)).length
+    return (p - (a + ab * t)).length, t
 
 
 class REXTOOLS3_OT_draw_retopo(DrawRetopoOverlay, Operator):
-    """Draw retopology onto the other visible meshes. Click four corners for a quad patch (1), then drag corners
-or scroll over a side to change its cuts, then press Create; or drag a strip (2) or a lasso (3).
+    """Draw retopology onto the other visible meshes. Click four corners for a quad patch (1), then drag corners,
+drag a side to bend it or scroll over it to change its cuts, then press Create; or drag a strip (2) or a lasso (3).
 Shift+drag relaxes, Ctrl+drag erases"""
     bl_idname = "rextools3.draw_retopo"
     bl_label = "Draw Retopo"
@@ -58,18 +61,28 @@ Shift+drag relaxes, Ctrl+drag erases"""
         self.path3d = []
         self.quad = QuadBuilder()
         self.hover = None        # ('CORNER', k) or ('SIDE', k) while tweaking a quad
+        self.hover_at = 0.0      # fractional vertex index along the hovered side
         self.hover_vert = None   # world position of the open-border vertex a click would snap to
         self.drag = None
         self.stroke_changed = False
         self.undo_stack = []
+        self.patch = None        # draw_retopo_patch.Patch when tweaking faces already in the mesh
+        self.plan = None         # draw_retopo_patch.Plan: the faces the patch tweak will make
+        self.exit_with = None    # set to end the tool from inside the quad states
 
         self.window = context.window
         self._cursor = None
+        if not self._begin(context):
+            return {'CANCELLED'}
         self._h3d = bpy.types.SpaceView3D.draw_handler_add(self.draw_3d, (), 'WINDOW', 'POST_VIEW')
         self._h2d = bpy.types.SpaceView3D.draw_handler_add(self.draw_2d, (), 'WINDOW', 'POST_PIXEL')
         context.window_manager.modal_handler_add(self)
         context.area.tag_redraw()
         return {'RUNNING_MODAL'}
+
+    def _begin(self, context):
+        """Hook for tools that start in another state; False cancels before anything is drawn."""
+        return True
 
     def finish(self, context):
         self._set_cursor(None)
@@ -99,8 +112,12 @@ Shift+drag relaxes, Ctrl+drag erases"""
         self.mods = (event.shift, event.ctrl)
         inside = 0 <= self.mouse.x < self.region.width and 0 <= self.mouse.y < self.region.height
 
-        if self.state in {'PLACE', 'TWEAK', 'DRAG'}:
-            return self._modal_quad(event, inside)
+        if self.state in {'PLACE', 'TWEAK', 'DRAG', 'BEND'}:
+            result = self._modal_quad(event, inside)
+            if self.exit_with:
+                self.finish(context)
+                return {self.exit_with}
+            return result
         if self.state == 'PATH':
             return self._modal_path(event)
         if self.state in {'RELAX', 'ERASE'}:
@@ -159,6 +176,19 @@ Shift+drag relaxes, Ctrl+drag erases"""
                 self.drag = None
                 self.hover_vert = None
             return {'RUNNING_MODAL'}
+        if self.state == 'BEND':
+            if event.type == 'MOUSEMOVE':
+                k, t, start = self.drag
+                target = self._bend_target(start)
+                if target is not None:
+                    q.pull(k, t, target - start)
+                    self._rebuild_quad(auto=False)
+            elif event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
+                q.commit()
+                self.state = 'TWEAK'
+                self.drag = None
+                self._update_hover()
+            return {'RUNNING_MODAL'}
 
         if event.type == 'MOUSEMOVE':
             if self.state == 'PLACE':
@@ -186,7 +216,7 @@ Shift+drag relaxes, Ctrl+drag erases"""
 
         if event.type in {'ESC', 'RIGHTMOUSE'}:
             self._reset_quad()
-        elif event.type == 'BACK_SPACE' or (event.type == 'Z' and event.ctrl):
+        elif (event.type == 'BACK_SPACE' or (event.type == 'Z' and event.ctrl)) and self.patch is None:
             q.pop()
             self.state = 'PLACE' if len(q) else 'IDLE'
             self.preview = None
@@ -207,6 +237,8 @@ Shift+drag relaxes, Ctrl+drag erases"""
             elif self.hover and self.hover[0] == 'CORNER':
                 self.state = 'DRAG'
                 self.drag = self.hover[1]
+            elif self.hover and self.hover[0] == 'SIDE':
+                self._start_bend()
         return {'RUNNING_MODAL'}
 
     def _modal_path(self, event):
@@ -244,8 +276,9 @@ Shift+drag relaxes, Ctrl+drag erases"""
         mw = self.obj.matrix_world
         tol = None if hit is None else hit[2] + max(self.props.edge_length, hit[2] * 0.01)
         best, best_d = None, _PICK_PX
+        own = self.patch.verts if self.patch is not None else ()
         for v in bm.verts:
-            if not is_open_vert(v):
+            if not is_open_vert(v) or v.hide or v.index in own:
                 continue
             co = mw @ v.co
             s = draw_retopo.to_screen(self.region, self.rv3d, co)
@@ -286,6 +319,8 @@ Shift+drag relaxes, Ctrl+drag erases"""
         if not auto and q.base is not None:
             self.preview = q.tweak(self.surface, relax=p.relax_steps, offset=p.offset)
             self.preview_counts = tuple(q.counts)
+            if self.patch is not None:
+                self.plan = Plan(self.patch, self.preview, q.flip)
             return
         q.auto_counts(p.edge_length)
         self._sync_view()
@@ -296,7 +331,7 @@ Shift+drag relaxes, Ctrl+drag erases"""
         self.preview_counts = tuple(q.counts)
 
     def _set_cursor(self, name):
-        """Modal cursor: a hand over a draggable corner, a scroll cursor over a side; None restores it."""
+        """Modal cursor: a hand over a draggable corner, a move cursor over a side; None restores it."""
         if name == self._cursor:
             return
         try:
@@ -311,7 +346,7 @@ Shift+drag relaxes, Ctrl+drag erases"""
     def _update_hover(self):
         self.hover = self._find_hover()
         kind = self.hover[0] if self.hover else None
-        self._set_cursor({'CORNER': 'HAND', 'SIDE': 'SCROLL_Y'}.get(kind))
+        self._set_cursor({'CORNER': 'HAND', 'SIDE': 'SCROLL_XY'}.get(kind))
 
     def _find_hover(self):
         q = self.quad
@@ -327,15 +362,50 @@ Shift+drag relaxes, Ctrl+drag erases"""
         best, hover = _PICK_PX, None
         for k, side in enumerate(q.sides):
             pts = [to2d(p) for p in side]
-            for a, b in zip(pts, pts[1:]):
+            for n, (a, b) in enumerate(zip(pts, pts[1:])):
                 if a is not None and b is not None:
-                    d = _seg_dist(self.mouse, a, b)
+                    d, t = _seg_dist(self.mouse, a, b)
                     if d < best:
                         best, hover = d, ('SIDE', k)
+                        self.hover_at = n + t
         return hover
+
+    def side_point(self, k, at):
+        """World point on side k at a fractional vertex index along it."""
+        side = self.quad.sides[k]
+        n = min(int(at), len(side) - 2)
+        return Vector(side[n]).lerp(Vector(side[n + 1]), at - n)
+
+    def _bend_target(self, anchor):
+        """Where the mouse pulls a side point: the surface under it, else the view plane through anchor."""
+        origin, direction = draw_retopo.view_ray(self.region, self.rv3d, self.mouse)
+        hit = self.surface.ray_cast(origin, direction)
+        if hit is not None:
+            return hit[0]
+        return intersect_line_plane(origin, origin + direction, anchor, direction)
+
+    def _start_bend(self):
+        q = self.quad
+        k = self.hover[1]
+        if k in q.locked:
+            return
+        q.commit()   # bend from the shape as it is now, cut changes included
+        anchor = self.side_point(k, self.hover_at)
+        start = self._bend_target(anchor) or anchor
+        self.drag = (k, min(max(self.hover_at / (len(q.sides[k]) - 1), 0.1), 0.9), start)
+        self.state = 'BEND'
 
     def _accept_quad(self):
         grid = self.preview
+        if self.patch is not None:
+            if self.state == 'TWEAK' and self.plan is not None:
+                me = self.obj.data
+                apply_patch(bmesh.from_edit_mesh(me), self.patch, self.plan,
+                            self.obj.matrix_world, self.props.weld * self.props.edge_length)
+                bmesh.update_edit_mesh(me, loop_triangles=True, destructive=True)
+                self.exit_with = 'FINISHED'
+            self._reset_quad()
+            return
         if self.state == 'TWEAK' and grid is not None:
             self._commit_grid("Draw Retopo Quad")
             # The next quad, strip or lasso starts at the density this one ended up with.
@@ -352,6 +422,8 @@ Shift+drag relaxes, Ctrl+drag erases"""
         self.hover = None
         self.drag = None
         self._set_cursor(None)
+        if self.patch is not None and not self.exit_with:
+            self.exit_with = 'CANCELLED'   # patch tweaks end the tool; the faces are left as they were
 
     # --- strip / lasso ---------------------------------------------------
 

@@ -62,6 +62,7 @@ class RexTools3DrawRetopoPanel(bpy.types.Panel):
         col = draw_section(self.layout, "Draw Retopo", icon='MESH_GRID')
         col.label(text="Draws onto the other visible meshes")
         draw_call_to_action(col, "rextools3.draw_retopo", "Start Drawing", icon='GREASEPENCIL')
+        col.operator("rextools3.tweak_retopo_patch", text="Tweak Selected Patch", icon='MOD_LATTICE')
 
         col.separator()
         col.row(align=True).prop(props, "draw_mode", expand=True)

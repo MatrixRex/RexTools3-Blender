@@ -225,26 +225,35 @@ def add_grid(bm, grid, mat_inv, weld_dist, mat_world):
         for i in range(nx):
             faces.append(bm.faces.new((verts[j][i], verts[j][i + 1], verts[j + 1][i + 1], verts[j + 1][i])))
 
-    if old_border and weld_dist > 0:
-        from mathutils.kdtree import KDTree
-        kd = KDTree(len(old_border))
-        for k, v in enumerate(old_border):
-            kd.insert(mat_world @ v.co, k)
-        kd.balance()
-        border = set()
-        for j in range(ny + 1):
-            border.add(verts[j][0]); border.add(verts[j][nx])
-        for i in range(nx + 1):
-            border.add(verts[0][i]); border.add(verts[ny][i])
-        targetmap = {}
-        for v in border:
-            co, k, d = kd.find(mat_world @ v.co)
-            if co is not None and d <= weld_dist:
-                targetmap[v] = old_border[k]
-        if targetmap:
-            bmesh.ops.weld_verts(bm, targetmap=targetmap)
-            faces = [f for f in faces if f.is_valid]
+    border = set()
+    for j in range(ny + 1):
+        border.add(verts[j][0]); border.add(verts[j][nx])
+    for i in range(nx + 1):
+        border.add(verts[0][i]); border.add(verts[ny][i])
+    if weld_border(bm, border, old_border, weld_dist, mat_world):
+        faces = [f for f in faces if f.is_valid]
     return faces
+
+
+def weld_border(bm, verts, old_border, weld_dist, mat_world):
+    """Merge each of verts into the closest of old_border within weld_dist (world units). True if any merged."""
+    import bmesh
+
+    if not old_border or weld_dist <= 0:
+        return False
+    from mathutils.kdtree import KDTree
+    kd = KDTree(len(old_border))
+    for k, v in enumerate(old_border):
+        kd.insert(mat_world @ v.co, k)
+    kd.balance()
+    targetmap = {}
+    for v in verts:
+        co, k, d = kd.find(mat_world @ v.co)
+        if co is not None and d <= weld_dist:
+            targetmap[v] = old_border[k]
+    if targetmap:
+        bmesh.ops.weld_verts(bm, targetmap=targetmap)
+    return bool(targetmap)
 
 
 def relax_verts(bm, verts_weights, surface, mat_world, mat_inv, offset=0.0):

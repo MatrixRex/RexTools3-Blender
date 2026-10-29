@@ -47,10 +47,10 @@ def segments(pts, closed=False):
     return [p for k in range(len(pts) - 1) for p in (pts[k], pts[k + 1])]
 
 
-def circle(center, radius, segments=48):
+def circle(center, radius, count=48):
     import math
-    return segments([(center.x + radius * math.cos(2 * math.pi * k / segments),
-                       center.y + radius * math.sin(2 * math.pi * k / segments)) for k in range(segments)], True)
+    return segments([(center.x + radius * math.cos(2 * math.pi * k / count),
+                       center.y + radius * math.sin(2 * math.pi * k / count)) for k in range(count)], True)
 
 
 
@@ -67,7 +67,15 @@ class DrawRetopoOverlay:
     def draw_3d(self):
         try:
             grid = self.preview
-            if grid is None or self.state not in {'PLACE', 'TWEAK', 'DRAG', 'PATH'}:
+            if grid is None or self.state not in {'PLACE', 'TWEAK', 'DRAG', 'BEND', 'PATH'}:
+                return
+            if self.patch is not None and self.plan is not None:
+                # The faces Apply will make: triangles where a side's cuts collapse into its old vertices,
+                # and the edges of the faces around that stretch to follow.
+                gpu.state.depth_test_set('NONE')
+                draw('LINES', [tuple(p) for line in self.plan.links for p in line], Theme.COLOR_SUBTEXT, 1.0)
+                draw('LINES', [tuple(p) for p in self.plan.edges()], Theme.COLOR_INFO, 1.5)
+                draw('LINES', [tuple(p) for p in self.plan.edges(3)], Theme.COLOR_WARNING, 2.0)
                 return
             ny, nx = grid.shape[0] - 1, grid.shape[1] - 1
             coords = []
@@ -83,7 +91,7 @@ class DrawRetopoOverlay:
     def draw_2d(self):
         try:
             to2d = lambda co: draw_retopo.to_screen(self.region, self.rv3d, Vector(co))
-            if self.state in {'PLACE', 'TWEAK', 'DRAG'}:
+            if self.state in {'PLACE', 'TWEAK', 'DRAG', 'BEND'}:
                 self._draw_quad_2d(to2d)
             elif self.state == 'PATH' and len(self.path2d) > 1:
                 draw('LINES', segments(self.path2d, self.props.draw_mode == 'LASSO'), Theme.COLOR_SUBTEXT)
@@ -112,9 +120,19 @@ class DrawRetopoOverlay:
                 pts = [p for p in (to2d(c) for c in side) if p is not None]
                 if k in q.locked:
                     draw('LINES', segments(pts), Theme.COLOR_SUCCESS, 3.0)
+                elif k in q.attached:
+                    draw('LINES', segments(pts), Theme.COLOR_SUCCESS, 1.5)
                 if self.hover == ('SIDE', k):
                     draw('LINES', segments(pts), Theme.COLOR_WARNING, 3.0)
-        if self.state in {'TWEAK', 'DRAG'}:
+        if self.state in {'TWEAK', 'BEND'} and self.hover and self.hover[0] == 'SIDE' \
+                and self.hover[1] not in q.locked:
+            # The bend handle: where a drag grabs the side, or the grabbed point following the mouse.
+            k = self.hover[1]
+            at = self.drag[1] * (len(q.sides[k]) - 1) if self.state == 'BEND' else self.hover_at
+            s = to2d(self.side_point(k, at))
+            if s is not None:
+                draw('POINTS', [tuple(s)], Theme.COLOR_WARNING, 12.0 if self.state == 'BEND' else 9.0)
+        if self.state in {'TWEAK', 'DRAG', 'BEND'}:
             # Grab zones: a faint ring shows how close the mouse must be; the active corner turns orange.
             active = self.drag if self.state == 'DRAG' else (
                 self.hover[1] if self.hover and self.hover[0] == 'CORNER' else None)
@@ -129,7 +147,7 @@ class DrawRetopoOverlay:
                     draw('POINTS', [tuple(c)], Theme.COLOR_TEXT, 9.0)
         else:
             draw('POINTS', [tuple(c) for c in corners], Theme.COLOR_TEXT, 9.0)
-        if self.state in {'TWEAK', 'DRAG'}:
+        if self.state in {'TWEAK', 'DRAG', 'BEND'}:
             self._draw_button()
 
     def _draw_button(self):
@@ -137,7 +155,7 @@ class DrawRetopoOverlay:
         hot = self.state == 'TWEAK' and self._over_button()
         bg = (0.1, 0.45, 0.2, 0.95) if hot else (0.05, 0.3, 0.12, 0.85)
         draw_rounded_rect(x, y, w, h, bg, Theme.COLOR_SUCCESS, Theme.CORNER_RADIUS)
-        label = "Create"
+        label = "Create" if self.patch is None else "Apply"
         blf.size(0, 16)
         tw, th = blf.dimensions(0, label)
         draw_text(label, x + (w - tw) / 2, y - (h + th) / 2, size=16, color=Theme.COLOR_TEXT)
@@ -150,11 +168,15 @@ class DrawRetopoOverlay:
             return f"Quad: corner {len(self.quad) + 1} of 4", [
                 ("LMB", "place corner"), ("Green dot", "snaps to border"),
                 ("Backspace", "remove last"), ("Esc", "cancel")]
-        if self.state in {'TWEAK', 'DRAG'}:
+        if self.state in {'TWEAK', 'DRAG', 'BEND'}:
             q = self.quad
             cuts = " x ".join(f"{n}{' (border)' if q.pair_locked(k) else ''}" for k, n in enumerate(q.counts))
+            if self.patch is not None:
+                return f"Tweak Patch: {cuts}", [
+                    ("Drag corner", "move"), ("Drag side", "bend"), ("Wheel on side", "cuts"),
+                    ("Green sides", "neighbours follow"), ("Apply / Enter", "apply"), ("Esc", "cancel")]
             return f"Tweak: {cuts}", [
-                ("Drag corner", "move"), ("Wheel on side", "cuts"), ("Create / Enter", "add"),
+                ("Drag corner", "move"), ("Drag side", "bend"), ("Wheel on side", "cuts"), ("Create / Enter", "add"),
                 ("Backspace", "back"), ("Esc", "discard")]
         if self.state == 'PATH':
             nx, ny = self.preview_counts

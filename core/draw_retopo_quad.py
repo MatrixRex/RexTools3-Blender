@@ -8,13 +8,14 @@ The first build projects from the view. After that the patch acts like a sheet
 lying on the surface: tweaks bend it from where it is, and each vertex settles
 onto the surface along the patch's own normal, so the camera no longer matters.
 """
+import math
 from collections import deque
 
 import numpy as np
 from mathutils import Vector
 
 from .draw_retopo import face_view, offset_grid, relax_grid, snap
-from .draw_retopo_shapes import coons
+from .draw_retopo_shapes import coons, resample
 
 # Sides as (from corner, to corner): bottom, right, top, left. Corners go round the
 # quad in click order, so bottom/top share the first count and right/left the second.
@@ -119,6 +120,12 @@ def _settle(surface, grid, fixed, steps, outward, lead=None):
     return grid
 
 
+def _bump(t, peak):
+    """0 at both ends, 1 at peak, smooth between: how much of a side pull each point along it takes."""
+    u = t ** (math.log(0.5) / math.log(peak))
+    return 4.0 * u * (1.0 - u)
+
+
 def _resample(grid, rows, cols):
     """Bilinear resample of a grid to (rows + 1, cols + 1) points."""
     ob, oa = grid.shape[0] - 1, grid.shape[1] - 1
@@ -146,6 +153,11 @@ class QuadBuilder:
         self.grid = None     # the patch as last shaped, before offset and facing flip
         self.base = None     # the shape tweaks bend from: the first build, then each finished corner drag
         self.flip = False    # rows were reversed so the faces point at the viewer
+        self.bend = None     # (side, t, shift): a side being pulled at t by shift, on top of base
+        # Editing faces already in the mesh: nothing locks to borders, and attached maps each side
+        # joined to other faces to its segment count, which its vertices keep whatever the cuts.
+        self.editing = False
+        self.attached = {}
 
     def __len__(self):
         return len(self.corners)
@@ -160,16 +172,20 @@ class QuadBuilder:
             self.verts.pop()
         self.grid = None
         self.base = None
+        self.bend = None
 
     def set(self, k, co, vert=None):
         self.corners[k] = co.copy()
         self.verts[k] = vert
 
     def pair_locked(self, pair):
-        return pair in self.locked or pair + 2 in self.locked
+        """The pair's cut count is set by a border it follows."""
+        return not self.editing and (pair in self.locked or pair + 2 in self.locked)
 
     def refresh_locks(self, bm, mat_world):
         """Make sides whose two corners share an open border follow it; their counts follow too."""
+        if self.editing:
+            return
         self.locked = {}
         if len(self.corners) < 4:
             return
@@ -199,8 +215,28 @@ class QuadBuilder:
             self.counts[pair] = max(1, min(200, round(length / el)))
 
     def nudge(self, pair, step):
-        if not self.pair_locked(pair):
-            self.counts[pair] = max(1, min(200, self.counts[pair] + step))
+        if self.pair_locked(pair):
+            return
+        low = 1
+        first, second = self.attached.get(pair), self.attached.get(pair + 2)
+        if first and second and max(first, second) > 1:
+            low = 2   # both sides keep their vertices; one cut can't join two multi-cut sides
+        self.counts[pair] = max(low, min(200, self.counts[pair] + step))
+
+    def locked_points(self, side, n):
+        """The n + 1 points a locked side gives the grid: its own, or resampled along it for another count."""
+        pts = self.locked[side]
+        if len(pts) != n + 1:
+            pts = resample(pts, n + 1)
+        return np.array([tuple(p) for p in pts])
+
+    def pull(self, side, t, shift):
+        """Bend a side like a curve: its point at t (0..1 from the side's first corner) follows shift,
+        the rest eases to nothing at the corners. Sides that follow a border don't bend."""
+        if side in self.locked:
+            self.bend = None
+        else:
+            self.bend = (side, min(max(t, 0.1), 0.9), np.array(tuple(shift)))
 
     def _side_points(self, surface, side, n):
         if side in self.locked:
@@ -262,10 +298,13 @@ class QuadBuilder:
 
         def side_shift(side):
             if side in self.locked:
-                return np.array([tuple(p) for p in self.locked[side]]) - current[side]
+                return self.locked_points(side, len(current[side]) - 1) - current[side]
             k0, k1 = SIDES[side]
             t = np.linspace(0.0, 1.0, len(current[side]))[:, None]
-            return (1 - t) * moved[k0] + t * moved[k1]
+            out = (1 - t) * moved[k0] + t * moved[k1]
+            if self.bend is not None and self.bend[0] == side:
+                out = out + _bump(t, self.bend[1]) * self.bend[2]
+            return out
 
         shift = coons(side_shift(0), side_shift(1), side_shift(2), side_shift(3))
         if resampled or np.abs(shift).max() > 1e-9:
@@ -277,8 +316,9 @@ class QuadBuilder:
         """Make the current shape the one later tweaks bend from (call when a corner drag ends).
 
         Each tweak starts from this base rather than from the last result, so holding
-        or wiggling a corner never makes the patch creep."""
+        or wiggling a corner never makes the patch creep. A side bend is baked in the same way."""
         self.base = self.grid
+        self.bend = None
 
     def _store(self, surface, grid, offset):
         self.grid = grid

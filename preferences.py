@@ -6,7 +6,6 @@ PANEL_CATEGORY_MAPPINGS = [
     ("batch_material_panel", "PBR_PT_BatchMaterialPanel", "category_batch_material"),
     ("quick_asset_export", "REXTOOLS3_PT_QuickAssetExport", "category_quick_asset_export"),
     ("object_tools", "RexTools3ObjectToolsPanel", "category_object_tools"),
-    ("retopo_panel", "RexTools3RetopoPanel", "category_retopo_tools"),
     ("retopo_panel", "RexTools3DrawRetopoPanel", "category_retopo_tools"),
     ("rename_tools", "RexTools3RenameToolsPanel", "category_rename_tools"),
     ("uv_tools", "REXTools3UVPanel", "category_uv_tools"),

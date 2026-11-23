@@ -2377,42 +2377,6 @@ class Rextools3DrawRetopoProperties(PropertyGroup):
                                   description="How far the relax brush moves vertices per mouse move")
 
 
-class RexUVPackProperties(PropertyGroup):
-    texture_size: EnumProperty(
-        name="Texture Size",
-        items=[(str(n), str(n), f"{n} x {n} texture") for n in (256, 512, 1024, 2048, 4096)],
-        default='1024',
-        description="Texture the UVs are packed for. Islands are placed at texel resolution up to 2048")
-    mips_protected: IntProperty(
-        name="Mips Protected", default=3, min=0, max=6,
-        description="Mip levels that must stay free of bleeding. Padding is 2^N texels: 3 = 8 px, 4 = 16 px, 5 = 32 px")
-    padding_override: IntProperty(
-        name="Padding", default=0, min=0, max=128,
-        description="Gap between islands in texels. 0 = automatic: 2^Mips Protected texels")
-    min_coverage: FloatProperty(
-        name="Min Coverage", default=0.70, min=0.05, max=0.99, subtype='FACTOR',
-        description="The pack fails (UVs are left untouched) when less of the texture is covered")
-    rotation: EnumProperty(
-        name="Rotation",
-        items=[
-            ('NONE', "None", "Keep every island as it is"),
-            ('STEP_90', "90 Degrees", "Rotate islands in quarter turns"),
-            ('FREE', "Free", "15 degree steps for non-rectangular islands, quarter turns for rectangles"),
-        ],
-        default='STEP_90')
-    normalize_density: BoolProperty(
-        name="Normalize Density", default=True,
-        description="Scale every island so UV area per 3D area is equal before packing")
-    stack_duplicates: BoolProperty(
-        name="Stack Duplicates", default=False,
-        description="Overlap islands that have identical shape to save space")
-    time_budget: FloatProperty(
-        name="Time Budget (s)", default=2.0, min=0.2, max=60.0, precision=1,
-        description="Seconds the packing search may run. Very many islands can need longer; the first valid layout is always finished")
-    seed: IntProperty(name="Seed", default=0, min=0, description="Seed for the search order. Same seed gives the same result unless the time budget cuts the search short")
-    show_advanced: BoolProperty(name="Advanced", default=False)
-
-
 class RexHumanoidBoneMapping(PropertyGroup):
     role: StringProperty(name='Role')
     bone: StringProperty(name='Bone')
@@ -2458,7 +2422,6 @@ def register_properties():
     bpy.types.Scene.rex_meshy_props           = PointerProperty(type=Rextools3MeshyProperties)
     bpy.types.Scene.rex_view_edit_props       = PointerProperty(type=Rextools3ViewEditProperties)
     bpy.types.Scene.rex_draw_retopo_props     = PointerProperty(type=Rextools3DrawRetopoProperties)
-    bpy.types.Scene.rex_uv_pack_props         = PointerProperty(type=RexUVPackProperties)
 
     wm.select_similar_threshold   = FloatProperty(name="Threshold", default=0.0, min=0.0, max=1.0)
     wm.clear_inner_uv_area_seam   = BoolProperty(name="Clear Inner", default=False)
@@ -2504,7 +2467,6 @@ def unregister_properties():
     del bpy.types.Scene.rex_meshy_props
     del bpy.types.Scene.rex_view_edit_props
     del bpy.types.Scene.rex_draw_retopo_props
-    del bpy.types.Scene.rex_uv_pack_props
 
     del wm.select_similar_threshold
     del wm.clear_inner_uv_area_seam

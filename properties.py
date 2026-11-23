@@ -570,6 +570,59 @@ class Rextools3MarmosetBridgeProperties(PropertyGroup):
     global_lock: BoolProperty(name="Lock All Groups", default=False)
 
 
+class Rextools3PainterBridgeProperties(PropertyGroup):
+    work_dir: StringProperty(
+        name="Bridge Folder",
+        description="Folder for the Painter projects, meshes and textures. One subfolder per asset",
+        default="//Painter",
+        subtype='DIR_PATH',
+    )
+    asset_name: StringProperty(
+        name="Asset Name",
+        description="Name of the Painter project. Leave blank to use the active object's name, "
+                    "or the asset it was already sent as",
+        default="",
+    )
+    resolution: EnumProperty(
+        name="Resolution",
+        description="Texture resolution for new Painter projects",
+        items=[
+            ("512", "512", ""),
+            ("1024", "1024", ""),
+            ("2048", "2048", ""),
+            ("4096", "4096", ""),
+        ],
+        default="2048",
+    )
+    file_format: EnumProperty(
+        name="Format",
+        description="File format of the textures Painter exports",
+        items=[
+            ("png", "PNG", ""),
+            ("tga", "TGA", ""),
+        ],
+        default="png",
+    )
+    send_textures: BoolProperty(
+        name="Send Existing Textures",
+        description="When creating the Painter project, put the material's current textures "
+                    "into a fill layer at the bottom of each layer stack",
+        default=True,
+    )
+    import_height: BoolProperty(
+        name="Import Height",
+        description="Also wire Painter's Height map into the material. Painted height is already "
+                    "included in the exported normal map",
+        default=False,
+    )
+    template: StringProperty(
+        name="Painter Template",
+        description="Optional .spt template for new projects. Leave blank for Painter's default",
+        default="",
+        subtype='FILE_PATH',
+    )
+
+
 
 
 class MaterialBatchItem(PropertyGroup):
@@ -1536,6 +1589,31 @@ class RexCollectionExportOverrides(PropertyGroup):
 
 
 class RexExportSettings(PropertyGroup):
+    texture_flatten: BoolProperty(
+        name="Flatten Principled",
+        description="Bake Principled BSDF inputs into export maps instead of copying their source images; "
+                    "keep the editable materials unchanged",
+        default=False
+    )
+    texture_flatten_resolution: EnumProperty(
+        name="Resolution",
+        description="Resolution of flattened maps; Source uses the largest contributing image per input, "
+                    "or 1024 for procedural inputs",
+        items=[
+            ('SOURCE', "Source", "Use the source images' resolution"),
+            ('512', "512", "512 by 512"),
+            ('1024', "1K", "1024 by 1024"),
+            ('2048', "2K", "2048 by 2048"),
+            ('4096', "4K", "4096 by 4096"),
+            ('8192', "8K", "8192 by 8192"),
+        ],
+        default='SOURCE'
+    )
+    texture_flatten_samples: IntProperty(
+        name="Samples",
+        description="Cycles samples for evaluating material inputs, including procedural ambient occlusion",
+        default=16, min=1, max=4096
+    )
     export_path: StringProperty(
         name="Export Path",
         description="Global directory for exports",
@@ -1547,6 +1625,36 @@ class RexExportSettings(PropertyGroup):
         description="Folder where textures will be copied",
         default="//",
         subtype='NONE'
+    )
+    texture_dilate: BoolProperty(
+        name="Dilate",
+        description="Pad each copied texture like Substance Painter: every texel the export objects' UVs don't use "
+                    "takes the nearest used colour, so seams don't bleed background colour in mipmaps",
+        default=False
+    )
+    texture_max_size: EnumProperty(
+        name="Max Size",
+        description="Shrink copied textures so their largest side is at most this size, keeping the aspect ratio, "
+                    "file name and format. Smaller textures stay as they are, and the original images and files "
+                    "are never changed",
+        items=[
+            ('SOURCE', "Source", "Copy textures at their original size"),
+            ('512', "512", "Largest side 512"),
+            ('1024', "1K", "Largest side 1024"),
+            ('2048', "2K", "Largest side 2048"),
+            ('4096', "4K", "Largest side 4096"),
+        ],
+        default='SOURCE'
+    )
+    texture_conflict: EnumProperty(
+        name="Changed Files",
+        description="What to do when the destination already has a different version of a texture",
+        items=[
+            ('REPLACE', "Replace", "Overwrite it with the current version"),
+            ('SKIP', "Skip", "Keep the file that's there"),
+            ('VERSION', "New Version", "Write the current version next to it as Name_v002, Name_v003, ..."),
+        ],
+        default='REPLACE'
     )
     export_mode: EnumProperty(
         name="Export Mode",
@@ -1946,6 +2054,23 @@ class TextureOvenProperties(PropertyGroup):
     )
 
 
+def _apply_walk_gait(self, context):
+    """Copy the chosen gait preset's duty factor and footfall phases into the editable fields."""
+    from .core import walk_cycle
+    if self.walk_mode == 'BIPEDAL':
+        self.duty_factor = 0.6
+        return
+    preset = walk_cycle.QUAD_GAITS.get(self.quad_gait)
+    if preset is None:
+        return
+    duty, phases = preset
+    self.duty_factor = duty
+    self.phase_leg_l = phases['leg_l']
+    self.phase_leg_r = phases['leg_r']
+    self.phase_arm_l = phases['arm_l']
+    self.phase_arm_r = phases['arm_r']
+
+
 class WalkCycleProperties(PropertyGroup):
     walk_mode: EnumProperty(
         name="Mode",
@@ -1953,21 +2078,127 @@ class WalkCycleProperties(PropertyGroup):
             ('BIPEDAL', "Bipedal", "Generate bipedal walk cycle"),
             ('QUADRUPEDAL', "Quadrupedal", "Generate quadrupedal walk cycle"),
         ],
-        default='BIPEDAL'
+        default='BIPEDAL',
+        update=_apply_walk_gait,
     )
-    bone_leg_l: StringProperty(name="Leg L")
-    bone_leg_r: StringProperty(name="Leg R")
-    bone_arm_l: StringProperty(name="Arm L (Front L)")
-    bone_arm_r: StringProperty(name="Arm R (Front R)")
-    bone_hip: StringProperty(name="Hip")
-    bone_head: StringProperty(name="Head / Spine")
+    quad_gait: EnumProperty(
+        name="Gait",
+        items=[
+            ('WALK', "Walk", "Four-beat walk: hind left, front left, hind right, front right"),
+            ('TROT', "Trot", "Diagonal legs move together"),
+            ('PACE', "Pace", "Legs on the same side move together"),
+            ('GALLOP', "Gallop", "Fast gait with a short stance and paired hind and front strikes"),
+            ('CUSTOM', "Custom", "Set the footfall phases and duty factor by hand"),
+        ],
+        default='TROT',
+        update=_apply_walk_gait,
+    )
+    bone_leg_l: StringProperty(name="Leg L", description="Left foot IK control (hind left on quadrupeds)")
+    bone_leg_r: StringProperty(name="Leg R", description="Right foot IK control (hind right on quadrupeds)")
+    bone_arm_l: StringProperty(name="Arm L (Front L)", description="Left hand IK control or upper arm (front left foot on quadrupeds)")
+    bone_arm_r: StringProperty(name="Arm R (Front R)", description="Right hand IK control or upper arm (front right foot on quadrupeds)")
+    bone_hip: StringProperty(name="Hip", description="Pelvis / hips control: bob, sway, rotation and tilt")
+    bone_chest: StringProperty(name="Chest", description="Chest control: counter-rotation (shoulders on quadrupeds)")
+    bone_head: StringProperty(name="Head / Spine", description="Head control: kept level against the body motion")
+    bone_root: StringProperty(name="Root", description="Root bone moved forward for root motion. Empty moves the armature object")
 
-    cycle_length: IntProperty(name="Cycle Length", default=24, min=4)
-    stride_length: FloatProperty(name="Stride Length", default=0.5, min=0.0)
-    step_height: FloatProperty(name="Step Height", default=0.2, min=0.0)
-    hip_sway: FloatProperty(name="Hip Sway", default=0.05, min=0.0)
-    hip_bob: FloatProperty(name="Hip Bob", default=0.05, min=0.0)
-    arm_swing: FloatProperty(name="Arm Swing", default=0.2, min=0.0)
+    cycle_length: IntProperty(name="Cycle Length", description="Frames for one full cycle (two steps)", default=24, min=4)
+    start_frame: IntProperty(name="Start Frame", default=1)
+    duty_factor: FloatProperty(
+        name="Duty Factor", description="Fraction of the cycle each foot is planted. Above 0.5 gives double support",
+        default=0.6, min=0.2, max=0.9)
+    phase_leg_l: FloatProperty(name="Hind L", description="Phase of the hind left foot strike", default=0.0, min=0.0, max=1.0)
+    phase_leg_r: FloatProperty(name="Hind R", description="Phase of the hind right foot strike", default=0.5, min=0.0, max=1.0)
+    phase_arm_l: FloatProperty(name="Front L", description="Phase of the front left foot strike", default=0.5, min=0.0, max=1.0)
+    phase_arm_r: FloatProperty(name="Front R", description="Phase of the front right foot strike", default=0.0, min=0.0, max=1.0)
+
+    stride_length: FloatProperty(name="Stride Length", description="How far a planted foot travels from front to back", default=0.5, min=0.0, unit='LENGTH')
+    step_height: FloatProperty(name="Step Height", default=0.2, min=0.0, unit='LENGTH')
+    foot_roll: FloatProperty(name="Foot Roll", description="Toe up at heel strike, toe down at toe off", default=0.2618, min=0.0, max=1.5708, subtype='ANGLE')
+    weight: FloatProperty(
+        name="Weight", description="How heavy the walk feels: quicker drop after contact, feet that land with speed "
+        "and slap flat, and an upper body that settles a beat behind the hips. 0 is light and floaty",
+        default=0.6, min=0.0, max=1.0, subtype='FACTOR')
+    body_drop: FloatProperty(
+        name="Body Drop", description="Lower the hips and shoulders so straight-legged rigs get knee bend and more reach",
+        default=0.0, min=0.0, unit='LENGTH')
+    hip_sway: FloatProperty(name="Hip Sway", description="Side shift over the planted foot", default=0.05, min=0.0, unit='LENGTH')
+    hip_bob: FloatProperty(name="Hip Bob", description="Up and down motion: lowest just after contact, highest before the next", default=0.05, min=0.0, unit='LENGTH')
+    hip_rotation: FloatProperty(name="Hip Rotation", description="Hips turn toward the forward leg", default=0.1396, min=0.0, max=0.7854, subtype='ANGLE')
+    hip_tilt: FloatProperty(name="Hip Tilt", description="Hips drop on the side of the swinging leg", default=0.0698, min=0.0, max=0.7854, subtype='ANGLE')
+    chest_rotation: FloatProperty(name="Chest Rotation", description="Chest counter-rotation against the hips (shoulder turn on quadrupeds)", default=0.1047, min=0.0, max=0.7854, subtype='ANGLE')
+
+    arm_mode: EnumProperty(
+        name="Arms",
+        items=[
+            ('IK', "IK", "Arm bones are hand IK controls: animate their location"),
+            ('FK', "FK", "Arm bones are upper arms: animate their rotation"),
+        ],
+        default='IK',
+    )
+    arm_swing: FloatProperty(name="Arm Swing", description="Hand travel from back to front (IK)", default=0.2, min=0.0, unit='LENGTH')
+    arm_swing_angle: FloatProperty(name="Arm Swing", description="Upper arm swing from back to front (FK)", default=0.5236, min=0.0, max=3.1416, subtype='ANGLE')
+    arm_delay: FloatProperty(name="Arm Delay", description="Arms trail the legs by this fraction of the cycle", default=0.05, min=0.0, max=0.25)
+
+    use_tail: BoolProperty(name="Tail", description="Animate a tail chain with follow-through", default=False)
+    bone_tail: StringProperty(name="Tail Base", description="First tail bone. The longest chain below it is animated down to the tip")
+    tail_swing: FloatProperty(name="Tail Swing", description="Side swing at the tip, against the hips' turn", default=0.3491, min=0.0, max=3.1416, subtype='ANGLE')
+    tail_bob: FloatProperty(name="Tail Bob", description="Up and down at the tip, lagging the body bob", default=0.1396, min=0.0, max=1.5708, subtype='ANGLE')
+    tail_delay: FloatProperty(name="Tail Delay", description="How long the motion takes to travel from the base to the tip, as a fraction of the cycle", default=0.2, min=0.0, max=0.5)
+    use_wings: BoolProperty(name="Wings", description="Animate folded wings bouncing with the body", default=False)
+    bone_wing_l: StringProperty(name="Wing L", description="Left wing root bone. The longest chain below it is animated")
+    bone_wing_r: StringProperty(name="Wing R", description="Right wing root bone. The longest chain below it is animated")
+    wing_bounce: FloatProperty(name="Wing Bounce", description="Wings lift after the body drops and settle after it rises", default=0.1745, min=0.0, max=1.5708, subtype='ANGLE')
+    wing_delay: FloatProperty(name="Wing Delay", description="How long the bounce takes to reach the wing tip, as a fraction of the cycle", default=0.12, min=0.0, max=0.5)
+
+    speed: FloatProperty(
+        name="Speed", description="0 is the walk set below, 1 is a full sprint: longer stride, higher knees, "
+        "more bob, forward lean, and a flight phase once both feet leave the ground",
+        default=0.0, min=0.0, max=1.0, subtype='FACTOR')
+    speed_lean: FloatProperty(name="Sprint Lean", description="Forward lean of the upper body at full speed",
+                              default=0.2, min=0.0, max=0.6, subtype='ANGLE')
+    speed_stride: FloatProperty(name="Sprint Stride", description="Stride at full speed as a multiple of the walk "
+                                "stride. Lower it to bring the feet closer together when running",
+                                default=2.0, min=1.0, max=3.0)
+    speed_lift: FloatProperty(name="Sprint Foot Lift", description="Step height at full speed as a multiple of the "
+                              "walk step height. Lower it to keep the feet closer to the ground when running",
+                              default=1.4, min=0.5, max=3.0)
+    speed_foot_gap: FloatProperty(name="Sprint Foot Gap", description="Side-to-side distance between the feet at full "
+                                  "speed, as a share of the standing distance. Lower it to bring the feet "
+                                  "closer together when running", default=0.6, min=0.0, max=1.0, subtype='FACTOR')
+    speed_cadence: BoolProperty(
+        name="Faster Cadence", description="Shorten the cycle as speed rises, since running takes quicker steps",
+        default=True)
+
+    use_base_pose: BoolProperty(
+        name="Keep Base Pose", description="Add the walk on top of the pose the assigned bones are in, instead of "
+        "replacing it. Pose the character standing, then Create", default=True)
+
+    use_weapon: BoolProperty(name="Weapon", description="Carried weapon: keeps the holding arms steady and "
+                             "gives the weapon follow-through", default=False)
+    bone_weapon: StringProperty(name="Weapon Bone", description="Weapon bone (the chain below it follows through too)")
+    weapon_hand: EnumProperty(
+        name="Held By",
+        items=[
+            ('NONE', "Slung", "Carried on the body: arms swing freely"),
+            ('LEFT', "Left Hand", "Left arm holds the weapon steady"),
+            ('RIGHT', "Right Hand", "Right arm holds the weapon steady"),
+            ('BOTH', "Both Hands", "Both arms hold the weapon steady"),
+        ],
+        default='RIGHT',
+    )
+    weapon_arm_swing: FloatProperty(name="Arm Swing Kept", description="Share of the arm swing left on the holding arm(s)",
+                                    default=0.2, min=0.0, max=1.0, subtype='FACTOR')
+    weapon_sway: FloatProperty(name="Weapon Sway", description="Follow-through of the weapon against the body's bob and turn",
+                               default=0.1396, min=0.0, max=1.5708, subtype='ANGLE')
+    weapon_delay: FloatProperty(name="Weapon Delay", description="How long the motion takes to reach the weapon tip, as a fraction of the cycle",
+                                default=0.1, min=0.0, max=0.5)
+
+    root_motion: BoolProperty(
+        name="Root Motion", description="Move the root bone (or the armature) forward so planted feet stay still. Off: walk in place",
+        default=False)
+    replace_keys: BoolProperty(name="Replace Keys", description="Remove existing keys on the assigned bones first", default=True)
+    set_frame_range: BoolProperty(name="Set Frame Range", description="Set the scene range to one cycle", default=True)
 
 
 class EngineVertexStatsProperties(PropertyGroup):
@@ -2001,9 +2232,27 @@ class Rextools3ViewEditProperties(PropertyGroup):
                                 "in one grid image (one request)"),
             ('SEQUENTIAL', "Sequential", "Paint the mask on the mesh; views around it are regenerated one after "
                                          "another, each continuing the last (one request per view)"),
+            ('REFINE', "Refine", "No mask: the surface this view faces, including the parts it cannot see, is "
+                                 "redrawn at higher detail in the style of the pinned views"),
         ],
         default='SCREEN',
     )
+    refine_views: IntProperty(name="Crevice Views", default=2, min=0, max=3,
+                              description="Extra cameras placed automatically around the parts of the region your "
+                                          "view cannot see (crevices, behind limbs, undersides). Each is one more "
+                                          "request, continuing the last")
+    refine_angle: FloatProperty(name="Region Angle", default=70.0, min=10.0, max=89.0, subtype='FACTOR',
+                                description="Surfaces turned up to this far (degrees) from your view are refined, "
+                                            "whether your view sees them or not. Locked surfaces never are")
+    refine_strength: EnumProperty(
+        name="Strength",
+        items=[('KEEP', "Refine", "Keep the layout, shapes and colours that are there; only add detail"),
+               ('FREE', "Redesign", "May redesign details as the prompt says, keeping the overall colour layout")],
+        default='KEEP',
+    )
+    refine_limit_mask: BoolProperty(name="Only Painted Mask", default=False,
+                                    description="Refine only inside the mask painted on the mesh (Paint Mask on "
+                                                "Mesh in Grid or Sequential mode)")
     grid_views: EnumProperty(
         name="Views",
         items=[('3', "3 Views", "Three cameras around the masked area"),
@@ -2073,7 +2322,94 @@ class Rextools3ViewEditProperties(PropertyGroup):
                              description="Surfaces turned further away than this (degrees) get nothing")
 
 
+class Rextools3DrawRetopoProperties(PropertyGroup):
+    draw_mode: EnumProperty(
+        name="Draw",
+        items=[('RECT', "Quad", "Click four corners for a quad grid patch, then drag corners or scroll over a "
+                                "side to change its cuts before accepting it (key 1)"),
+               ('STRIP', "Strip", "Draw a stroke for a strip of quads along it (key 2)"),
+               ('LASSO', "Lasso", "Draw a closed shape, brush its outline, then fill it with quads or with "
+                                  "rings round a pole (key 3)"),
+               ('CONNECT', "Connect", "Click two open borders to bridge them, or click a hole to fill it (key 4)")],
+        default='RECT',
+    )
+    connect_pick: EnumProperty(
+        name="Connect Pick",
+        items=[('QUICK', "Quick", "Click a border for the span between its corners, or a hole to fill it (M)"),
+               ('MICRO', "Micro", "Paint exactly the border edges to use: one stroke per side (M)")],
+        default='QUICK',
+    )
+    connect_fill: EnumProperty(
+        name="Connect Fill",
+        items=[('QUAD', "Quad", "Fill holes and gaps with a grid of quads"),
+               ('POLE', "Pole", "Fill holes and gaps with rings of quads closing on a centre pole")],
+        default='QUAD',
+    )
+    lasso_fill: EnumProperty(
+        name="Lasso Fill",
+        items=[('QUAD', "Quad", "Fill the lasso with a grid of quads"),
+               ('POLE', "Pole", "Fill the lasso with rings of quads closing on a centre pole"),
+               ('RING', "Ring", "No fill: a band of quads along the lasso, open in the middle")],
+        default='QUAD',
+    )
+    strip_width: FloatProperty(name="Strip Width", default=0.15, min=0.0005, soft_max=2.0, unit='LENGTH',
+                               description="Width of strips. The mouse wheel changes it while drawing a strip")
+    edge_length: FloatProperty(name="Edge Length", default=0.05, min=0.0005, soft_max=1.0, unit='LENGTH',
+                               description="Target edge length of new patches; sets a quad's starting cuts. The "
+                                           "mouse wheel changes it while dragging a strip or lasso")
+    relax_steps: IntProperty(name="Patch Relax", default=4, min=0, max=30,
+                             description="Smoothing passes on a new patch, evening out the stretching on slopes")
+    project_angle: FloatProperty(name="Project Limit", default=80.0, min=30.0, max=89.0, subtype='FACTOR',
+                                 description="New points are projected from the view onto the surface. Where the "
+                                             "surface turns further from the view than this (degrees), they snap "
+                                             "to the nearest surface instead")
+    weld: FloatProperty(name="Weld", default=0.5, min=0.0, max=1.5, subtype='FACTOR',
+                        description="New patch borders merge into open borders closer than this, as a share of "
+                                    "the edge length")
+    offset: FloatProperty(name="Surface Offset", default=0.0, min=0.0, soft_max=0.05, unit='LENGTH',
+                          description="Lift new and relaxed vertices off the high poly along its normal")
+    lift_curves: BoolProperty(name="Lift Over Curves", default=True,
+                              description="Raise vertices on curved areas so the faces between them sit on the "
+                                          "surface instead of cutting under it")
+    brush_radius: IntProperty(name="Brush Radius", default=60, min=5, max=600, subtype='PIXEL',
+                              description="Relax and erase brush radius in screen pixels ([ and ] while drawing)")
+    brush_strength: FloatProperty(name="Relax Strength", default=0.5, min=0.05, max=1.0, subtype='FACTOR',
+                                  description="How far the relax brush moves vertices per mouse move")
+
+
+class RexHumanoidBoneMapping(PropertyGroup):
+    role: StringProperty(name='Role')
+    bone: StringProperty(name='Bone')
+
+
+class RexHumanoidFinger(PropertyGroup):
+    limb: StringProperty(name='Arm')
+    bone: StringProperty(name='Finger Root', description='First bone of a finger; its single-child descendants curl with it')
+    thumb: BoolProperty(name='Thumb', default=False, description='Thumb curls less, so it does not cross through the palm')
+
+
+class RexHumanoidSettings(PropertyGroup):
+    mapping: CollectionProperty(type=RexHumanoidBoneMapping)
+    fingers: CollectionProperty(type=RexHumanoidFinger)
+    key_switches: BoolProperty(name='Key Switches', default=True,
+                              description='Key FK bones, IK controls and the blend when matching modes')
+    start: IntProperty(name='Start', default=1)
+    end: IntProperty(name='End', default=250)
+    replace_action: BoolProperty(name='Replace Current Action', default=True,
+                                 description='Overwrite the current action with the baked result instead of creating a new action. Undo (Ctrl+Z) restores the old one')
+    auto_range: BoolProperty(name='Use Action Range', default=True,
+                             description='Bake from the first to the last frame of the active action instead of the Start/End values')
+    align_controls: BoolProperty(name='Align Controls', default=True,
+                                 description='Give IK controls a clean orientation: feet flat on the floor, hands aligned with the palm. Adds one hidden helper bone per limb')
+    control_size: FloatProperty(name='Control Size', default=1.0, min=0.2, max=5.0, precision=2,
+                                description='Scale for all control shapes. 1.0 sizes them relative to the character height')
+    fast_bake: BoolProperty(name='Fast Solver', default=True,
+                            description='Fit the IK pole angle with a few evaluations per frame. Turn off for the slower legacy search')
+    status: StringProperty(name='Result', description='Last validation, build or bake result (JSON for agents)')
+
+
 def register_properties():
+    bpy.types.Object.rex_humanoid_settings = PointerProperty(type=RexHumanoidSettings)
     wm = bpy.types.WindowManager
     wm.modal_x = IntProperty(name="Mouse X", default=0)
     wm.modal_y = IntProperty(name="Mouse Y", default=0)
@@ -2081,9 +2417,11 @@ def register_properties():
     bpy.types.Scene.bone_rename_props     = PointerProperty(type=BoneRenameProperties)
     bpy.types.Scene.highlow_renamer_props = PointerProperty(type=HighLowRenamerProperties)
     bpy.types.Scene.rex_marmoset_bridge_props = PointerProperty(type=Rextools3MarmosetBridgeProperties)
+    bpy.types.Scene.rex_painter_bridge_props  = PointerProperty(type=Rextools3PainterBridgeProperties)
     bpy.types.Scene.rex_ai_web_bridge_props   = PointerProperty(type=Rextools3AIWebBridgeProperties)
     bpy.types.Scene.rex_meshy_props           = PointerProperty(type=Rextools3MeshyProperties)
     bpy.types.Scene.rex_view_edit_props       = PointerProperty(type=Rextools3ViewEditProperties)
+    bpy.types.Scene.rex_draw_retopo_props     = PointerProperty(type=Rextools3DrawRetopoProperties)
 
     wm.select_similar_threshold   = FloatProperty(name="Threshold", default=0.0, min=0.0, max=1.0)
     wm.clear_inner_uv_area_seam   = BoolProperty(name="Clear Inner", default=False)
@@ -2116,6 +2454,7 @@ def register_properties():
 
 
 def unregister_properties():
+    del bpy.types.Object.rex_humanoid_settings
     wm = bpy.types.WindowManager
     del wm.modal_x
     del wm.modal_y
@@ -2123,9 +2462,11 @@ def unregister_properties():
     del bpy.types.Scene.bone_rename_props
     del bpy.types.Scene.highlow_renamer_props
     del bpy.types.Scene.rex_marmoset_bridge_props
+    del bpy.types.Scene.rex_painter_bridge_props
     del bpy.types.Scene.rex_ai_web_bridge_props
     del bpy.types.Scene.rex_meshy_props
     del bpy.types.Scene.rex_view_edit_props
+    del bpy.types.Scene.rex_draw_retopo_props
 
     del wm.select_similar_threshold
     del wm.clear_inner_uv_area_seam

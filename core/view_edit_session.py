@@ -1,10 +1,12 @@
 """View Edit session: request -> Thundercloud inpaint (worker thread) -> align -> decal projection, with revert.
 
-Three modes:
+Four modes:
   SCREEN      the mask is painted on the viewport; one view is sent (view_capture renders it).
   SURFACE     the mask is painted on the mesh; several views go in one grid image (view_edit_grid).
   SEQUENTIAL  the mask is painted on the mesh; the views go one after another, each continuing the last
               (view_edit_sequential).
+  REFINE      no mask: the surface the current view faces (seen or hidden, minus locked texels) is redrawn in the
+              style of the pinned views, the user's view first, then crevice views (view_edit_refine).
 
 One session at a time, kept in memory (not saved with the .blend). The worker thread only does the HTTP call;
 everything touching bpy runs on the main thread (operators and the poll timer).
@@ -21,6 +23,7 @@ from . import view_capture as vc
 from . import view_edit_image as vei
 from . import view_edit_grid as grid
 from . import view_edit_sequential as seq
+from . import view_edit_refine as refine
 from . import surface_mask
 from . import decal_projector
 from . import edit_layer
@@ -127,15 +130,30 @@ def mask_used(obj):
     return key is not None and key == _mask_key(obj)
 
 
-def _settle(obj, mode=None):
+def _lock_refine(obj):
+    """A refine that is kept (applied, or baked by the next edit) locks its region, except where it was erased."""
+    s = get()
+    if s["mode"] == "REFINE" and s["obj"] == obj.name and s["plan"]:
+        area = s["plan"]["core"].copy()
+        for name in edit_layer.layers_of(obj):
+            keep = edit_layer.keep_array(name, *area.shape[::-1])
+            if keep is not None:
+                area *= keep > 0.5
+        refine.lock(obj, area)
+
+
+def _settle(obj, mode=None, key=None):
     """Before a new edit: an existing edit layer is replaced when this is the same edit generated again (same
-    object, mode and surface mask), otherwise it is kept by baking it into the texture. Returns the mask key."""
-    key = _mask_key(obj) if mode else None
+    object, mode and surface mask or refine view), otherwise it is kept by baking it into the texture. Returns the
+    mask key."""
+    if key is None:
+        key = _mask_key(obj) if mode else None
     if edit_layer.has_layer(obj):
         s = get()
         if mode and s["obj"] == obj.name and s["mode"] == mode and s["mask_key"] == key:
             edit_layer.discard(obj)
         else:
+            _lock_refine(obj)
             p = bpy.context.scene.rex_view_edit_props
             changed = edit_layer.bake(obj, p.layer_opacity, p.edge_grow, p.edge_softness)
             notify.info(f"Previous edit applied to {', '.join(changed)}")
@@ -170,11 +188,30 @@ def _worker(s, prompt, image_png, mask_png, refs, chat_model, image_model, quali
         s["status"] = "FAILED"
 
 
-def generate(props, obj=None):
-    """Send the request for the current mode. Surface modes build it from `obj`'s painted mesh mask."""
+def generate(props, obj=None, viewport=None):
+    """Send the request for the current mode. Surface modes build it from `obj`'s painted mesh mask; Refine from
+    the viewport (context, region, region_3d, space)."""
     s = get()
     if busy():
         raise RuntimeError("A request is already running")
+    if props.mode == 'REFINE':
+        if obj is None or viewport is None:
+            raise RuntimeError("Select the object to refine and press Refine in a 3D Viewport")
+        slots = _slots(obj)
+        view = refine.viewport_view(*viewport)
+        key = refine.view_key(view)
+        _settle(obj, "REFINE", key)
+        plan = refine.plan(obj, view, props)
+        req = refine.next_request(plan, obj)
+        if req is None:
+            raise RuntimeError("No camera can see the region. Orbit closer or raise Region Angle")
+        clear()
+        s = get()
+        s.update(mode="REFINE", obj=obj.name, slots=slots, plan=plan, uv_mask=plan["uv_mask"], sd=plan["sd"],
+                 margin=props.mask_margin, texel=plan["texel"], views=[], edits=[], started=time.time(),
+                 mask_key=key, coverage=plan["coverage"])
+        _send(s, props, req["prompt"], req["image_png"], req["mask_png"], req["refs"], req["preview"])
+        return
     if props.mode == 'SEQUENTIAL':
         if obj is None:
             raise RuntimeError("Select the object to edit")
@@ -220,7 +257,8 @@ def _send(s, props, prompt, image_png, mask_png, refs, preview=None):
         rh, rw = ref.shape[:2]
         f = min(1.0, SEND_SIZE / max(rw, rh))
         refs.append(vc.png_bytes(vei.resize(ref, max(1, round(rw * f)), max(1, round(rh * f)))))
-    prompt += (REFERENCE_NOTE if len(refs) > 1 else "") + "\n\nInstruction: " + props.prompt.strip()
+    instruction = props.prompt.strip() or (refine.DEFAULT_INSTRUCTION if s["mode"] == "REFINE" else "")
+    prompt += (REFERENCE_NOTE if len(refs) > 1 else "") + "\n\nInstruction: " + instruction
     if preview is not None:
         vc.store_preview(PREVIEW_VIEW, preview)
     s.update(status="GENERATING", error="", answer_png=None, sent_at=time.time(),
@@ -263,12 +301,13 @@ def _poll():
 def _finish_sequential(s, answer):
     props = bpy.context.scene.rex_view_edit_props
     plan = s["plan"]
-    view, edit, aligned = seq.finish_step(plan, answer)
+    steps = refine if s["mode"] == "REFINE" else seq
+    view, edit, aligned = steps.finish_step(plan, answer)
     s["views"].append(view)
     s["edits"].append(edit)
     vc.store_preview(PREVIEW_ANSWER, aligned)
     obj = bpy.data.objects.get(s["obj"])
-    nxt = seq.next_request(plan, obj) if obj is not None else None
+    nxt = steps.next_request(plan, obj) if obj is not None else None
     if nxt is not None:
         apply(props, fill_gaps=False)  # the next view is rendered from the texture as this one left it
         done, total = len(s["views"]), len(plan["views"])
@@ -287,7 +326,7 @@ def _finish_sequential(s, answer):
 def _finish(s):
     s["timings"].append(round(time.time() - s.get("sent_at", s["started"]), 1))
     answer = vc.png_from_bytes(s["answer_png"])
-    if s["mode"] == "SEQUENTIAL":
+    if s["mode"] in ("SEQUENTIAL", "REFINE"):
         _finish_sequential(s, answer)
         return
     if s["mode"] == "SURFACE":
@@ -371,6 +410,7 @@ def remove_edit():
 
 def bake_edit(obj, props):
     """Write the edit layer into the texture for good and end the session."""
+    _lock_refine(obj)
     changed = edit_layer.bake(obj, props.layer_opacity, props.edge_grow, props.edge_softness)
     if get()["obj"] == obj.name:
         clear()

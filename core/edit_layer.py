@@ -4,6 +4,9 @@ original in the material by temporary nodes. The original texture is only change
 Surface (mesh mask) edits also keep the signed distance to the painted edge as a float texture; a Map Range
 node turns it into the mask edge, so Edge Grow / Edge Softness (and Opacity) are plain node values: instant.
 
+A layer can also have a keep mask (UV space, white = keep, black = erased), painted on the mesh with Texture Paint
+to remove bad parts of the projection before it is applied.
+
 Layer images are generated images, so their pixels are packed into the .blend when it is saved.
 """
 import numpy as np
@@ -14,13 +17,16 @@ from . import surface_mask
 
 LAYER_PREFIX = "ViewEdit_Layer_"
 SD_PREFIX = "ViewEdit_EdgeDist_"
+KEEP_PREFIX = "ViewEdit_Keep_"
 NODE_TEX = "ViewEdit_LayerTex"
 NODE_MIX = "ViewEdit_LayerMix"
 NODE_OPACITY = "ViewEdit_LayerOpacity"
 NODE_SD = "ViewEdit_EdgeDist"
 NODE_EDGE = "ViewEdit_Edge"
 NODE_EDGE_MUL = "ViewEdit_EdgeMask"
-_NODES = (NODE_OPACITY, NODE_EDGE_MUL, NODE_EDGE, NODE_SD, NODE_TEX)
+NODE_KEEP = "ViewEdit_Keep"
+NODE_KEEP_MUL = "ViewEdit_KeepMask"
+_NODES = (NODE_OPACITY, NODE_EDGE_MUL, NODE_EDGE, NODE_SD, NODE_KEEP_MUL, NODE_KEEP, NODE_TEX)
 
 
 def layer_name(base_name):
@@ -33,6 +39,35 @@ def get_layer(base_name):
 
 def get_sd(base_name):
     return bpy.data.images.get(SD_PREFIX + base_name)
+
+
+def get_keep(base_name):
+    return bpy.data.images.get(KEEP_PREFIX + base_name)
+
+
+def ensure_keep(base_name, size):
+    """The layer's keep mask, all white (nothing erased) when new."""
+    img = get_keep(base_name)
+    if img is None:
+        img = bpy.data.images.new(KEEP_PREFIX + base_name, size, size, alpha=False)
+        img.colorspace_settings.name = "Non-Color"
+        reset_keep(img)
+    return img
+
+
+def reset_keep(img):
+    """Keep everything again (white)."""
+    img.pixels.foreach_set(np.ones(img.size[0] * img.size[1] * 4, np.float32))
+    img.update()
+
+
+def keep_array(base_name, w, h):
+    """The keep mask resized to w x h (1 = keep), or None."""
+    from .view_edit_image import resize
+    img = get_keep(base_name)
+    if img is None:
+        return None
+    return np.clip(resize(_image_array(img)[..., :1], w, h)[..., 0], 0, 1)
 
 
 def _image_array(img):
@@ -119,6 +154,9 @@ def composite(base_img, opacity=1.0, grow=0.0, softness=0.0):
         h, w = a.shape
         sd = resize(_image_array(sd_img)[..., :1], w, h)[..., 0]
         a = a * _edge(sd, *edge_range(grow, softness, sd_img.get("reach", 0.0), sd_img.get("texel", 0.0)))
+    keep = keep_array(base_img.name, a.shape[1], a.shape[0])
+    if keep is not None:
+        a = a * keep
     out = base.copy()
     out[..., :3] = base[..., :3] * (1 - a[..., None]) + ly[..., :3] * a[..., None]
     return out
@@ -158,16 +196,19 @@ def set_edge(grow, softness, obj=None):
 
 def add_nodes(obj, opacity=1.0, grow=0.0, softness=0.0):
     """Mix each base colour texture's layer over it, right before the BSDF's Base Color:
-    layer alpha x edge mask (surface edits) x opacity."""
+    layer alpha x edge mask (surface edits) x keep mask (if erased) x opacity."""
     from .view_capture import base_color_image
     for mat in _materials(obj):
         nt = mat.node_tree
         base = base_color_image(mat)
         layer = get_layer(base.name) if base else None
         sd_img = get_sd(base.name) if base else None
+        keep_img = get_keep(base.name) if base else None
         if nt.nodes.get(NODE_MIX):
             built_with_edge = nt.nodes.get(NODE_SD) is not None
-            if nt.nodes.get(NODE_OPACITY) and built_with_edge == (sd_img is not None):
+            built_with_keep = nt.nodes.get(NODE_KEEP) is not None
+            if (nt.nodes.get(NODE_OPACITY) and built_with_edge == (sd_img is not None)
+                    and built_with_keep == (keep_img is not None)):
                 if sd_img is not None:
                     nt.nodes[NODE_SD].image = sd_img
                 continue
@@ -206,6 +247,19 @@ def add_nodes(obj, opacity=1.0, grow=0.0, softness=0.0):
             nt.links.new(alpha, emul.inputs[0])
             nt.links.new(edge.outputs["Result"], emul.inputs[1])
             alpha = emul.outputs[0]
+        if keep_img is not None:
+            keep = nt.nodes.new("ShaderNodeTexImage")
+            keep.name = keep.label = NODE_KEEP
+            keep.image = keep_img
+            keep.interpolation = 'Linear'
+            keep.location = (x - 760, y + 820)
+            kmul = nt.nodes.new("ShaderNodeMath")
+            kmul.name = kmul.label = NODE_KEEP_MUL
+            kmul.operation = 'MULTIPLY'
+            kmul.location = (x - 380, y + 620)
+            nt.links.new(alpha, kmul.inputs[0])
+            nt.links.new(keep.outputs["Color"], kmul.inputs[1])
+            alpha = kmul.outputs[0]
         mul = nt.nodes.new("ShaderNodeMath")
         mul.name = mul.label = NODE_OPACITY
         mul.operation = 'MULTIPLY'
@@ -264,6 +318,8 @@ def discard(obj):
     for base_name, layer in layers_of(obj).items():
         bpy.data.images.remove(layer)
         remove_sd(base_name)
+        if get_keep(base_name) is not None:
+            bpy.data.images.remove(get_keep(base_name))
 
 
 def bake(obj, opacity=1.0, grow=0.0, softness=0.0):
@@ -286,7 +342,8 @@ def bake(obj, opacity=1.0, grow=0.0, softness=0.0):
 @persistent
 def _pack_layers(*_args):
     for img in bpy.data.images:
-        if img.name.startswith((LAYER_PREFIX, SD_PREFIX)) and img.is_dirty:
+        if img.name.startswith((LAYER_PREFIX, SD_PREFIX, KEEP_PREFIX, "ViewEdit_Style_", "ViewEdit_Locked_")) \
+                and img.is_dirty:
             try:
                 img.pack()
             except Exception as e:

@@ -8,3 +8,6 @@ dist/
 
 # Captured browser traffic (contains session tokens)
 *.har
+
+# Agent scratch: benchmarks, test job logs, screenshots
+.agent/scratch/

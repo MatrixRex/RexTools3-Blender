@@ -17,7 +17,7 @@ class REXTOOLS3_OT_UnhideAll(Operator):
     @classmethod
     def poll(cls, context):
         # Only allow in 3D View and Object Mode
-        return context.area.type == 'VIEW_3D' and context.mode == 'OBJECT'
+        return context.area is not None and context.area.type == 'VIEW_3D' and context.mode == 'OBJECT'
 
     def execute(self, context):
         # Perform standard unhide all

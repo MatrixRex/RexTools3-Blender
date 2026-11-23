@@ -1,5 +1,7 @@
 import bpy
 from bpy.types import Operator
+from ..core import action_fcurves
+
 
 class REXTOOLS3_OT_KeyframeOffset(Operator):
     """Offset keyframes of selected bones sequentially based on hierarchy depth"""
@@ -21,7 +23,9 @@ class REXTOOLS3_OT_KeyframeOffset(Operator):
             self.report({'WARNING'}, "Active armature has no active action")
             return {'CANCELLED'}
 
-        action = obj.animation_data.action
+        anim_data = obj.animation_data
+        fcurves = action_fcurves.list_fcurves(
+            anim_data.action, action_fcurves.assigned_slot(anim_data))
         props = context.scene.rextools3_keyframe_offset_props
         direction = props.direction
         offset_value = props.offset_value
@@ -61,7 +65,7 @@ class REXTOOLS3_OT_KeyframeOffset(Operator):
             prefix2 = f"pose.bones['{bone.name}']"
             
             bone_fcurves = []
-            for fcurve in action.fcurves:
+            for fcurve in fcurves:
                 if fcurve.data_path.startswith(prefix1) or fcurve.data_path.startswith(prefix2):
                     bone_fcurves.append(fcurve)
 

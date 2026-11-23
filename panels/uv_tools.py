@@ -22,7 +22,6 @@ class REXTools3UVPanel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         
-        # Section 1: UV Seams
         box = layout.box()
         box.label(text="Seams", icon='STRANDS')
         col = box.column(align=True)

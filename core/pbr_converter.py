@@ -144,8 +144,9 @@ def is_easy_pbr_material(material) -> bool:
             if n.type not in allowed_types and n.name not in EASY_PBR_NODE_NAMES:
                 return False
 
-        # If it's a clean standard Principled setup, auto-ensure PBRMapping so Easy PBR controls work seamlessly
-        ensure_easy_pbr_mapping(material)
+        # Clean standard Principled setup. Stay read-only: the panel calls this from draw(),
+        # where nodes.new() succeeds but renaming fails, so every redraw stacked another
+        # unnamed Texture Coordinate node. The operators add the mapping nodes when needed.
         return True
 
 

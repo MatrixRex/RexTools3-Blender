@@ -6,23 +6,24 @@ PANEL_CATEGORY_MAPPINGS = [
     ("batch_material_panel", "PBR_PT_BatchMaterialPanel", "category_batch_material"),
     ("quick_asset_export", "REXTOOLS3_PT_QuickAssetExport", "category_quick_asset_export"),
     ("object_tools", "RexTools3ObjectToolsPanel", "category_object_tools"),
-    ("retopo_panel", "RexTools3RetopoPanel", "category_retopo_tools"),
+    ("retopo_panel", "RexTools3DrawRetopoPanel", "category_retopo_tools"),
     ("rename_tools", "RexTools3RenameToolsPanel", "category_rename_tools"),
-    ("uv_tools", "RexTools3UVToolsPanel", "category_uv_tools"),
-    ("edit_tools", "RexTools3EditToolsPanel", "category_edit_tools"),
-    ("uv_mesh_tools", "RexTools3UVMeshToolsPanel", "category_uv_mesh_tools"),
+    ("uv_tools", "REXTools3UVPanel", "category_uv_tools"),
+    ("edit_tools", "REXTools3EditToolsPanel", "category_edit_tools"),
+    ("uv_mesh_tools", "REXTools3MeshUVPanel", "category_uv_mesh_tools"),
     ("cleanup_tools", "RexTools3CleanupToolsPanel", "category_cleanup_tools"),
     ("pose_tools", "RexTools3PoseToolsPanel", "category_pose_tools"),
-    ("chain_constraints_panel", "RexTools3ChainConstraintsPanel", "category_chain_constraints"),
+    ("chain_constraints_panel", "REXTOOLS3_PT_ChainConstraintsAdder", "category_chain_constraints"),
     ("animation_tools", "REXTOOLS3_PT_AnimationTools", "category_animation_tools"),
     ("sculpt_panel", "RexTools3SculptToolsPanel", "category_sculpt_tools"),
-    ("weight_tools", "RexTools3WeightToolsPanel", "category_weight_tools"),
+    ("weight_tools", "REXTOOLS3_PT_weight_tools", "category_weight_tools"),
     ("node_helper_panel", "REXTOOLS3_PT_NodeHelper", "category_node_helper"),
     ("node_helper_panel", "REXTOOLS3_PT_NodeLayout", "category_node_helper"),
     ("export_panel", "REXTOOLS3_PT_ExportManager", "category_rexport"),
     ("texture_oven_panel", "REXTOOLS3_PT_TextureOvenPanel", "category_texture_oven"),
     ("engine_vertex_stats", "REXTOOLS3_PT_engine_vertex_stats", "category_engine_vertex_stats"),
     ("marmoset_bridge_panel", "RexTools3MarmosetBridgePanel", "category_marmoset_bridge"),
+    ("painter_bridge_panel", "REXTOOLS3_PT_PainterBridge", "category_painter_bridge"),
     ("ai_web_bridge_panel", "RexTools3AIWebBridgePanel", "category_ai_web_bridge"),
     ("meshy_panel", "RexTools3MeshyPanel", "category_meshy_studio")
 ]
@@ -74,8 +75,13 @@ def pre_apply_panel_categories():
 
 def update_keymap_active_states(self, context):
     try:
-        from .operators import smart_join, rex_shading_pie, edit_delete_ops, context_aware_select, flip_paint_polarity
-        
+        from .operators import (smart_join, rex_shading_pie, edit_delete_ops, context_aware_select,
+                                flip_paint_polarity, smart_orbit_ops)
+
+        if hasattr(smart_orbit_ops, 'addon_keymaps'):
+            for km, kmi in smart_orbit_ops.addon_keymaps:
+                kmi.active = self.enable_smart_orbit
+
         if hasattr(smart_join, 'addon_keymaps'):
             for km, kmi in smart_join.addon_keymaps:
                 kmi.active = self.enable_smart_join
@@ -321,6 +327,18 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
         default=True,
         update=update_panel_redraw,
     )
+    enable_painter_bridge: BoolProperty(
+        name="Painter Bridge",
+        description="Enable/Disable the Substance 3D Painter Bridge",
+        default=True,
+        update=update_panel_redraw,
+    )
+    painter_path: StringProperty(
+        name="Substance 3D Painter Path",
+        description="Path to the Adobe Substance 3D Painter executable",
+        default=r"C:\Program Files\Adobe\Adobe Substance 3D Painter\Adobe Substance 3D Painter.exe",
+        subtype='FILE_PATH'
+    )
     enable_ai_web_bridge: BoolProperty(
         name="AI 3D Web Bridge",
         description="Enable/Disable AI 3D Web Bridge panel (Meshy / Tripo)",
@@ -534,6 +552,12 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
         default="RexTools3",
         update=update_category_realtime,
     )
+    category_painter_bridge: StringProperty(
+        name="Painter Bridge Category",
+        description="Sidebar tab category for the Painter Bridge panel",
+        default="RexTools3",
+        update=update_category_realtime,
+    )
     category_ai_web_bridge: StringProperty(
         name="AI 3D Web Bridge Category",
         description="Sidebar tab category for the AI 3D Web Bridge panel",
@@ -567,6 +591,7 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
     enable_tool_strip_transition: BoolProperty(name="Strip Transition", default=True, update=update_panel_redraw)
     enable_tool_slide_relax: BoolProperty(name="Slide Relax", default=True, update=update_panel_redraw)
     enable_tool_edge_cleanup: BoolProperty(name="Edge Cleanup", default=True, update=update_panel_redraw)
+    enable_tool_straighten_loops: BoolProperty(name="Straighten Loops", default=True, update=update_panel_redraw)
     enable_tool_clean_modifiers: BoolProperty(name="Clean Modifiers", default=True, update=update_panel_redraw)
     enable_tool_missing_textures: BoolProperty(name="Missing Textures Scanner", default=True, update=update_panel_redraw)
     enable_tool_purge_orphans: BoolProperty(name="Purge Orphans", default=True, update=update_panel_redraw)
@@ -576,6 +601,7 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
     enable_tool_thin_walls: BoolProperty(name="Thin Walls", default=True, update=update_panel_redraw)
     enable_tool_hidden_faces: BoolProperty(name="Hidden Faces", default=True, update=update_panel_redraw)
     enable_tool_subdivide_tube: BoolProperty(name="Subdivide Tube", default=True, update=update_panel_redraw)
+    enable_tool_sphere_from_ring: BoolProperty(name="Sphere From Ring", default=True, update=update_panel_redraw)
 
     # Pose Tools Sub-tools
     enable_tool_pose_init_weight: BoolProperty(name="Init Weight Paint", default=True, update=update_panel_redraw)
@@ -638,6 +664,31 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
         description="Enable/Disable X key shortcut to flip weight, sculpt polarity, or colors in paint modes",
         default=True,
         update=update_keymap_active_states,
+    )
+    enable_smart_orbit: BoolProperty(
+        name="Smart Orbit",
+        description="Replace middle mouse orbit in the 3D View with one that orbits around the surface under "
+                    "the cursor, but ignores far-away surfaces and near misses",
+        default=False,
+        update=update_keymap_active_states,
+    )
+    smart_orbit_radius: IntProperty(
+        name="Snap Radius",
+        description="How far from the cursor (in pixels) a surface still counts as aimed at. "
+                    "0 only accepts the exact pixel under the cursor",
+        default=24, min=0, max=200, subtype='PIXEL',
+    )
+    smart_orbit_tolerance: FloatProperty(
+        name="Depth Tolerance",
+        description="A surface this many times farther away than where you are working is treated as a "
+                    "slip, and the previous pivot is kept. Lower is stricter",
+        default=2.0, min=1.1, max=20.0,
+    )
+    smart_orbit_show_pivot: BoolProperty(
+        name="Show Pivot",
+        description="Mark the pivot while orbiting: cyan on the surface under the cursor, green when snapped "
+                    "to a nearby surface, orange when the previous pivot was kept",
+        default=True,
     )
 
     def draw(self, context):
@@ -735,6 +786,9 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
             draw_panel_category(col_obj, "Marmoset Bridge", 'LINKED', "enable_marmoset_bridge", [
                 ("marmoset_path", "Marmoset Path")
             ], category_prop="category_marmoset_bridge")
+            draw_panel_category(col_obj, "Painter Bridge", 'BRUSH_DATA', "enable_painter_bridge", [
+                ("painter_path", "Painter Path")
+            ], category_prop="category_painter_bridge")
             draw_panel_category(col_obj, "AI 3D Web Bridge", 'URL', "enable_ai_web_bridge", category_prop="category_ai_web_bridge")
             draw_panel_category(col_obj, "Meshy AI Studio", 'MESH_DATA', "enable_meshy_studio", [
                 ("meshy_api_key", "API Key"),
@@ -776,7 +830,8 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
                 ("enable_tool_angle_loop_select", "Angle Loop Select"),
                 ("enable_tool_thin_walls", "Thin Walls"),
                 ("enable_tool_hidden_faces", "Hidden Faces"),
-                ("enable_tool_subdivide_tube", "Subdivide Tube")
+                ("enable_tool_subdivide_tube", "Subdivide Tube"),
+                ("enable_tool_sphere_from_ring", "Sphere From Ring")
             ], category_prop="category_edit_tools")
             draw_panel_category(col_edit, "UV Mesh Tools", 'UV', "enable_uv_mesh_tools", [
                 ("enable_tool_uv_mesh_area_seam", "Area Seam"),
@@ -798,6 +853,7 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
                 ("enable_tool_strip_transition", "Strip Transition"),
                 ("enable_tool_slide_relax", "Slide Relax"),
                 ("enable_tool_edge_cleanup", "Edge Cleanup"),
+                ("enable_tool_straighten_loops", "Straighten Loops"),
                 ("enable_tool_clean_modifiers", "Clean Modifiers"),
                 ("enable_tool_missing_textures", "Missing Textures Scanner"),
                 ("enable_tool_purge_orphans", "Purge Orphans")
@@ -862,9 +918,11 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
             col = layout.column()
             col.label(text="Shortcut Tools Configuration", icon='TOOL_SETTINGS')
             
-            from .operators import smart_join, edit_delete_ops, context_aware_select, flip_paint_polarity
+            from .operators import (smart_join, edit_delete_ops, context_aware_select, flip_paint_polarity,
+                                    smart_orbit_ops)
 
             shortcut_tools = [
+                (self.enable_smart_orbit, "enable_smart_orbit", smart_orbit_ops, "Smart Orbit (3D View: Middle Mouse)"),
                 (self.enable_smart_join, "enable_smart_join", smart_join, "Smart Join (Object Mode: Ctrl+J)"),
                 (self.enable_quick_delete, "enable_quick_delete", edit_delete_ops, "Quick Delete Modal (3D View: X)"),
                 (self.enable_context_select, "enable_context_select", context_aware_select, "Context Aware Select (Mesh/Curve: Double Click)"),
@@ -884,6 +942,11 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
                 if enabled and hasattr(module, 'addon_keymaps'):
                     if toggle_prop_name == "enable_quick_delete":
                         box.prop(self, "quick_delete_mode", text="Modal Mode")
+                    if toggle_prop_name == "enable_smart_orbit":
+                        row = box.row(align=True)
+                        row.prop(self, "smart_orbit_radius")
+                        row.prop(self, "smart_orbit_tolerance")
+                        box.prop(self, "smart_orbit_show_pivot")
                     keymap_col = box.column(align=True)
                     import rna_keymap_ui
                     for km, kmi in module.addon_keymaps:

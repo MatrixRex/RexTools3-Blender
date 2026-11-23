@@ -1,6 +1,7 @@
 import bpy
 import re
 from bpy.types import Operator
+from ..core import action_fcurves
 
 def smart_rename(name):
     """
@@ -32,7 +33,7 @@ def smart_rename(name):
         return name.replace("_Flipped", "")
     return name + "_Flipped"
 
-def get_bone_keyframes(action):
+def get_bone_keyframes(action, slot=None):
     """
     Extract a map of bone names and their keyframed frames and attributes.
     Returns: { bone_name: { frame: {attr1, attr2, ...} } }
@@ -40,8 +41,8 @@ def get_bone_keyframes(action):
     data = {}
     # Regex to match pose.bones["Name"].attr or pose.bones["Name"]["prop"]
     pattern = r'^pose\.bones\["([^"]+)"\](\..+|\[".+"\])$'
-    
-    for fcurve in action.fcurves:
+
+    for fcurve in action_fcurves.list_fcurves(action, slot):
         match = re.match(pattern, fcurve.data_path)
         if not match:
             continue
@@ -107,12 +108,14 @@ class REXTOOLS3_OT_FlippedAnim(Operator):
         
         # 1. Identify the source action
         original_action = anim_data.action
+        original_slot = action_fcurves.assigned_slot(anim_data)
         if not original_action:
             for track in anim_data.nla_tracks:
                 if track.active:
                     for strip in track.strips:
                         if strip.active:
                             original_action = strip.action
+                            original_slot = getattr(strip, "action_slot", None)
                             break
                 if original_action:
                     break
@@ -122,7 +125,7 @@ class REXTOOLS3_OT_FlippedAnim(Operator):
             return {'CANCELLED'}
             
         # 2. Extract keyframe map from original action
-        keyframes_map = get_bone_keyframes(original_action)
+        keyframes_map = get_bone_keyframes(original_action, original_slot)
         if not keyframes_map:
             self.report({'ERROR'}, "No bone keyframes found in action")
             return {'CANCELLED'}
@@ -135,11 +138,19 @@ class REXTOOLS3_OT_FlippedAnim(Operator):
         new_name = smart_rename(original_action.name)
         new_action = original_action.copy()
         new_action.name = new_name
-        
+        new_slot = action_fcurves.matching_slot(new_action, original_slot)
+
+        def use_action(action, slot):
+            anim_data.action = action
+            if slot is not None and action_fcurves.assigned_slot(anim_data) != slot:
+                anim_data.action_slot = slot
+
         # Delete all bone-related F-curves in the new action so we can write fresh flipped ones
-        for fcurve in list(new_action.fcurves):
-            if fcurve.data_path.startswith("pose.bones"):
-                new_action.fcurves.remove(fcurve)
+        new_fcurves = action_fcurves.get_fcurves(new_action, new_slot)
+        if new_fcurves is not None:
+            for fcurve in list(new_fcurves):
+                if fcurve.data_path.startswith("pose.bones"):
+                    new_fcurves.remove(fcurve)
         
         # 4. Prepare for frame-by-frame mirroring
         original_frame = scene.frame_current
@@ -162,14 +173,14 @@ class REXTOOLS3_OT_FlippedAnim(Operator):
                 scene.frame_set(int(f) if f == round(f) else f)
                 
                 # Switch to original action and update pose
-                anim_data.action = original_action
+                use_action(original_action, original_slot)
                 context.view_layer.update()
-                
+
                 # Copy current pose from 3D View
                 bpy.ops.pose.copy()
                 
                 # Switch to new action
-                anim_data.action = new_action
+                use_action(new_action, new_slot)
                 context.view_layer.update()
                 
                 # Paste flipped in 3D View (this handles L/R mapping and center bone flipping)
@@ -208,7 +219,7 @@ class REXTOOLS3_OT_FlippedAnim(Operator):
         except Exception as e:
             self.report({'ERROR'}, f"Flipping failed: {str(e)}")
             # Restore original action on failure
-            anim_data.action = original_action
+            use_action(original_action, original_slot)
             return {'CANCELLED'}
         finally:
             # Restore original state

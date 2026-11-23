@@ -8,6 +8,8 @@ from mathutils.geometry import intersect_line_plane
 from ..core import draw_retopo, draw_retopo_shapes, notify
 from ..core.draw_retopo_patch import Plan, apply_patch
 from ..core.draw_retopo_quad import QuadBuilder, is_open_vert
+from .draw_retopo_connect_mode import CONNECT_STATES, ConnectMode
+from .draw_retopo_lasso_mode import LASSO_STATES, LassoTweakMode
 from ..ui.draw_retopo_overlay import MODE_NAMES as _MODE_NAMES, PICK_PX as _PICK_PX, DrawRetopoOverlay
 
 _NAV_EVENTS = {
@@ -17,21 +19,15 @@ _NAV_EVENTS = {
     'NDOF_MOTION', 'NDOF_BUTTON_MENU', 'NDOF_BUTTON_FIT', 'HOME',
 }
 _UNDO_LIMIT = 50
-_MODE_KEYS = {'ONE': 'RECT', 'TWO': 'STRIP', 'THREE': 'LASSO'}
+_MODE_KEYS = {'ONE': 'RECT', 'TWO': 'STRIP', 'THREE': 'LASSO', 'FOUR': 'CONNECT'}
 
-def _seg_dist(p, a, b):
-    """Distance from p to segment ab, and how far along it (0..1) the closest point is."""
-    ab = b - a
-    t = 0.0 if ab.length_squared == 0 else max(0.0, min(1.0, (p - a).dot(ab) / ab.length_squared))
-    return (p - (a + ab * t)).length, t
-
-
-class DrawRetopoModal(DrawRetopoOverlay):
+class DrawRetopoModal(ConnectMode, LassoTweakMode, DrawRetopoOverlay):
     """The Draw Retopo modal, shared by the operators that run it.
 
     A plain mixin: Blender can't register a subclass of an already registered
     operator, so each operator takes this with Operator instead.
     """
+    NAV_EVENTS = _NAV_EVENTS
 
     @classmethod
     def poll(cls, context):
@@ -63,6 +59,10 @@ class DrawRetopoModal(DrawRetopoOverlay):
         self.hover_at = 0.0      # fractional vertex index along the hovered side
         self.hover_vert = None   # world position of the open-border vertex a click would snap to
         self.drag = None
+        self.lasso = None        # draw_retopo_lasso.LassoBuilder while tweaking a lasso outline
+        self.fill = None         # its built fill
+        self.lasso_drag = None
+        self._connect_reset()
         self.stroke_changed = False
         self.undo_stack = []
         self.patch = None        # draw_retopo_patch.Patch when tweaking faces already in the mesh
@@ -119,6 +119,10 @@ class DrawRetopoModal(DrawRetopoOverlay):
             return result
         if self.state == 'PATH':
             return self._modal_path(event)
+        if self.state in CONNECT_STATES:
+            return self._modal_connect(event, inside)
+        if self.state in LASSO_STATES:
+            return self._modal_lasso(event, inside)
         if self.state in {'RELAX', 'ERASE'}:
             if event.type == 'MOUSEMOVE':
                 self._brush(self.state)
@@ -130,6 +134,10 @@ class DrawRetopoModal(DrawRetopoOverlay):
         # IDLE
         if event.type == 'MOUSEMOVE' and self.props.draw_mode == 'RECT':
             self._pick()
+        if self.props.draw_mode == 'CONNECT':
+            handled = self._connect_idle(event, inside)
+            if handled is not None:
+                return handled
         if not inside or event.type in _NAV_EVENTS or event.type.startswith('WHEEL') \
                 or (event.type == 'LEFTMOUSE' and event.alt):
             return {'PASS_THROUGH'}
@@ -142,6 +150,7 @@ class DrawRetopoModal(DrawRetopoOverlay):
             self._undo()
         elif event.type in _MODE_KEYS:
             self.props.draw_mode = _MODE_KEYS[event.type]
+            self._connect_reset()
         elif event.type == 'LEFT_BRACKET':
             self.props.brush_radius = max(5, int(self.props.brush_radius / 1.15))
         elif event.type == 'RIGHT_BRACKET':
@@ -154,6 +163,8 @@ class DrawRetopoModal(DrawRetopoOverlay):
                 self._brush(self.state)
             elif self.props.draw_mode == 'RECT':
                 self._start_quad()
+            elif self.props.draw_mode == 'CONNECT':
+                pass   # connect acts on clicks over a border or a hole, handled above
             else:
                 self.state = 'PATH'
                 self.path2d, self.path3d = [], []
@@ -252,11 +263,15 @@ class DrawRetopoModal(DrawRetopoOverlay):
                 self.props.edge_length = max(0.0005, self.props.edge_length * factor)
             self._update_path_preview()
         elif event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
-            self._update_path_preview()
-            if self.preview is not None:
-                self._commit_grid("Draw Retopo " + _MODE_NAMES[self.props.draw_mode])
-            self.state = 'IDLE'
             self.preview = None
+            if self.props.draw_mode == 'LASSO':
+                self._start_lasso()   # the lasso goes on to its tweak; strips are added right away
+            else:
+                self._update_path_preview()
+                if self.preview is not None:
+                    self._commit_grid("Draw Retopo " + _MODE_NAMES[self.props.draw_mode])
+                self.state = 'IDLE'
+                self.preview = None
             self.path2d, self.path3d = [], []
         elif event.type in {'ESC', 'RIGHTMOUSE'} and event.value == 'PRESS':
             self.state = 'IDLE'
@@ -363,7 +378,7 @@ class DrawRetopoModal(DrawRetopoOverlay):
             pts = [to2d(p) for p in side]
             for n, (a, b) in enumerate(zip(pts, pts[1:])):
                 if a is not None and b is not None:
-                    d, t = _seg_dist(self.mouse, a, b)
+                    d, t = draw_retopo.seg_dist(self.mouse, a, b)
                     if d < best:
                         best, hover = d, ('SIDE', k)
                         self.hover_at = n + t
@@ -445,12 +460,11 @@ class DrawRetopoModal(DrawRetopoOverlay):
             return
         mid = self.path2d[len(self.path2d) // 2]
         view_dir = draw_retopo.view_ray(self.region, self.rv3d, mid)[1]
-        if p.draw_mode == 'STRIP':
-            self.preview = draw_retopo_shapes.strip_grid(self.surface, self.path3d, p.edge_length, p.strip_width,
-                                                         view_dir, relax=p.relax_steps, offset=p.offset)
-        else:
-            self.preview = draw_retopo_shapes.lasso_grid(self.surface, self.path3d, p.edge_length, view_dir,
-                                                         relax=p.relax_steps, offset=p.offset)
+        if p.draw_mode != 'STRIP':
+            self.preview = None   # a lasso shows its stroke while drawing and its fill once it's closed
+            return
+        self.preview = draw_retopo_shapes.strip_grid(self.surface, self.path3d, p.edge_length, p.strip_width,
+                                                     view_dir, relax=p.relax_steps, offset=p.offset)
         if self.preview is not None:
             self.preview_counts = (self.preview.shape[1] - 1, self.preview.shape[0] - 1)
 
@@ -509,10 +523,12 @@ class DrawRetopoModal(DrawRetopoOverlay):
         elif self.undo_stack:
             self.undo_stack.pop().free()
         self.state = 'IDLE'
+        self.borders = None
 
     def _push_snapshot(self, bm=None):
         if bm is None:
             bm = bmesh.from_edit_mesh(self.obj.data)
+        self.borders = None   # the mesh is about to change; connect re-reads its borders
         self.undo_stack.append(bm.copy())
         if len(self.undo_stack) > _UNDO_LIMIT:
             self.undo_stack.pop(0).free()
@@ -522,6 +538,7 @@ class DrawRetopoModal(DrawRetopoOverlay):
             notify.info("Nothing to undo in this Draw Retopo session")
             return
         snap = self.undo_stack.pop()
+        self._connect_reset()
         me = self.obj.data
         tmp = bpy.data.meshes.new("_rex_draw_retopo_undo")
         try:
@@ -538,7 +555,9 @@ class DrawRetopoModal(DrawRetopoOverlay):
 
 class REXTOOLS3_OT_draw_retopo(DrawRetopoModal, Operator):
     """Draw retopology onto the other visible meshes. Click four corners for a quad patch (1), then drag corners,
-drag a side to bend it or scroll over it to change its cuts, then press Create; or drag a strip (2) or a lasso (3).
+drag a side to bend it or scroll over it to change its cuts, then press Create; or drag a strip (2), or a lasso (3)
+then brush its outline and fill it with quads or rings round a pole; or click borders to bridge them or click
+a hole to fill it (4).
 Shift+drag relaxes, Ctrl+drag erases"""
     bl_idname = "rextools3.draw_retopo"
     bl_label = "Draw Retopo"

@@ -135,13 +135,14 @@ def rasterize(view, mesh, scale=1):
     return zbuf, tid, bc
 
 
-def render_view(view, mesh, textures, uv_mask=None, ss=2):
+def render_view(view, mesh, textures, uv_mask=None, ss=2, raster=None):
     """Flat albedo of the mesh from the view (straight alpha) and the UV mask as seen from it.
 
     textures: {material slot: (H, W, 4) array}. uv_mask: (H, W), or (H, W, C) for several masks at once.
+    raster: an earlier rasterize(view, mesh, ss) result to reuse.
     Returns (color (h, w, 4), mask (h, w) / (h, w, C) or None).
     """
-    _, tid, bc = rasterize(view, mesh, ss)
+    _, tid, bc = raster if raster is not None else rasterize(view, mesh, ss)
     H, W = tid.shape
     color = np.zeros((H, W, 4), np.float32)
     mask = np.zeros((H, W) + uv_mask.shape[2:], np.float32) if uv_mask is not None else None

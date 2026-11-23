@@ -1,6 +1,9 @@
 import bpy
 from bpy.types import Menu
 
+from ..core import uv_checker
+from .flat_view_ops import is_flat_view
+
 addon_keymaps = []
 
 class VIEW3D_MT_rex_shading_pie(Menu):
@@ -21,25 +24,44 @@ class VIEW3D_MT_rex_shading_pie(Menu):
         # 2. East (Right): Solid
         pie.prop_enum(view.shading, "type", value='SOLID')
 
-        # 3. South (Bottom): X-Ray
+        # 3. South (Bottom): X-Ray, with the extras grid hanging below it.
+        # Pies only have 8 directions (a 9th item wraps onto West), so the grid
+        # has to share this slot; X-Ray here is click-only, not flick-selectable.
+        south = pie.column()
         if context.pose_object:
-            pie.prop(view.overlay, "show_xray_bone", icon='XRAY')
+            south.prop(view.overlay, "show_xray_bone", icon='XRAY')
         else:
             xray_active = (
                 (context.mode == 'EDIT_MESH') or
                 (view.shading.type in {'SOLID', 'WIREFRAME'})
             )
-            if xray_active:
-                sub = pie
-            else:
-                sub = pie.row()
-                sub.active = False
+            sub = south.row()
+            sub.active = xray_active
             sub.prop(
                 view.shading,
                 "show_xray_wireframe" if (view.shading.type == 'WIREFRAME') else "show_xray",
                 text="Toggle X-Ray",
                 icon='XRAY',
             )
+
+        gap = south.column()
+        gap.separator()
+        gap.scale_y = 2.0
+        box = south.box()
+        box.ui_units_x = 12
+        grid = box.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
+        grid.operator(
+            "rextools3.uv_checker_toggle",
+            text="UV Checker",
+            icon='TEXTURE',
+            depress=uv_checker.any_applied(context.scene),
+        )
+        grid.operator(
+            "rextools3.flat_view_toggle",
+            text="Flat",
+            icon='SHADING_TEXTURE',
+            depress=is_flat_view(view.shading),
+        )
 
         # 4. North (Top): Toggle Overlays
         pie.prop(view.overlay, "show_overlays", text="Toggle Overlays", icon='OVERLAY')

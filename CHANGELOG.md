@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Pipeline tab → Asset Pipeline**: Launches **Asset Studio**, a local web app (separate project, `00 Web/13-AssetStudio`) for the image stage of the concept-to-Unity pipeline, served by a server inside Blender on `127.0.0.1:5340`.
+  - **Init Pipeline** creates `<blend name>_pipeline/` next to the saved .blend; its `pipeline.json` is the single source of truth for the level's assets.
+  - **Open Asset Studio** starts the server and opens the app for this level. The panel shows how many assets are listed, extracted, refined and approved.
+  - In the web app: detect objects in the concept with numbered boxes, fix the list (untick, move/resize boxes, draw boxes around missed objects), extract isolated images from the concept crops, AI check each image with editable fixes, **Make Solid** / **Redo** with your instructions and drawn marks, version history, approve. Uses ChatGPT through Thundercloud (the studio router) with the key from the Codex config.
+  - **Send Approved to AI 3D Studio** (in Blender or the web app) queues every approved asset for Meshy image-to-3D with its own polycount (Smart Topology up to 15,000 triangles).
+  - Running jobs show a progress bar in the status bar; a Windows notification and taskbar flash tell you when a batch is done.
+  - The server only answers on localhost, checks the Host header and needs the per-session token Blender puts in the URL it opens.
+- **Batch Export → Copy Textures → Dilate**: Pads every copied texture past its UV islands with the colour of the nearest covered texel, like Substance Painter's export padding, so mipmaps and filtering don't pull background colour in at seams. Texels inside the UVs stay exactly as they are; UDIM tiles are padded per tile.
+  - Fast: the padding is worked out on the GPU (about 0.2 s for a 4K map) and once per UV set and size, so every map of a material reuses it. Textures are read, padded and written in parallel; a material with five 4K maps takes a couple of seconds. Background runs without a GPU use a slower CPU path.
+
 ## [0.7.1] - 2026-09-30
 
 ### Added

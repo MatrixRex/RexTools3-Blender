@@ -1,10 +1,9 @@
-"""Draw Retopo shapes: turn a stroke or a lasso into a quad grid on the surface.
+"""Draw Retopo shapes: turn a stroke into a quad grid on the surface, and the curve helpers the fills share.
 
 Every builder returns world positions shaped (rows + 1, cols + 1, 3), or None when
 the gesture doesn't land on the surface. draw_retopo.add_grid turns them into faces.
 """
 import numpy as np
-from mathutils import Vector
 
 from .draw_retopo import face_view, offset_grid, relax_grid, snap
 
@@ -80,40 +79,3 @@ def strip_grid(surface, path, edge_length, width, view_dir, relax=4, offset=0.0)
     grid = relax_grid(surface, grid, relax)
     return offset_grid(surface, face_view(grid, view_dir), offset)
 
-
-def lasso_grid(surface, path, edge_length, view_dir, relax=4, offset=0.0):
-    """Fill a closed stroke with a quad grid (a Coons patch over four sides of its outline).
-
-    The outline is split into four sides whose counts follow the shape's long and
-    short axes, so opposite sides match and the inside is all quads. The outline
-    stays where it was drawn; only the inside is relaxed.
-    """
-    el = max(edge_length, 1e-6)
-    if len(path) < 3:
-        return None
-    total = max(4, round(path_length(path, closed=True) / el))
-    total += total % 2
-    half = total // 2
-
-    pts = np.array([tuple(p) for p in path])
-    centre = pts.mean(axis=0)
-    _u, _s, vt = np.linalg.svd(pts - centre, full_matrices=False)
-    proj = (pts - centre) @ vt[:2].T
-    ext = proj.max(axis=0) - proj.min(axis=0) + 1e-9
-    a = int(min(max(round(half * ext[0] / (ext[0] + ext[1])), 1), half - 1))
-    b = half - a
-
-    border = [snap(surface, p, 0.0) for p in resample(path, total, closed=True)]
-    bproj = (np.array([tuple(p) for p in border]) - centre) @ vt[:2].T
-    s0 = int(np.argmin(bproj[:, 0] / ext[0] + bproj[:, 1] / ext[1]))
-
-    def side(start, count, step=1):
-        return [border[(s0 + start + step * k) % total] for k in range(count + 1)]
-
-    grid = coons(side(0, a), side(a, b), side(2 * a + b, a, -1), side(total, b, -1))
-    for j in range(1, b):
-        for i in range(1, a):
-            grid[j, i] = snap(surface, Vector(grid[j, i]), 0.0)
-
-    grid = relax_grid(surface, grid, relax, slide_border=False)
-    return offset_grid(surface, face_view(grid, view_dir), offset)

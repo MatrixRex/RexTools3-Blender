@@ -371,7 +371,9 @@ class PBR_OT_AssignTexture(Operator):
         settings = material.pbr_settings
 
         # Ensure Mapping link
-        mapping = nodes.get("PBRMapping")
+        # Created here (operator context), never from the panel's draw-time check
+        from ..core import pbr_converter
+        mapping = pbr_converter.ensure_easy_pbr_mapping(material)
         if mapping:
             links.new(mapping.outputs['Vector'], tex_node.inputs['Vector'])
 

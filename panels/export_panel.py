@@ -109,6 +109,16 @@ class REXTOOLS3_PT_ExportManager(Panel):
         row.prop(settings, "texture_copy_path", text="")
         op = row.operator("rextools3.pick_folder", text="", icon='FILE_FOLDER')
         op.target_path = "scene.rex_export_settings.texture_copy_path"
+        row = col.row(align=True)
+        row.prop(settings, "texture_dilate", toggle=True)
+        row.prop(settings, "texture_conflict", text="")
+        col.prop(settings, "texture_max_size")
+        col.prop(settings, "texture_flatten")
+        if settings.texture_flatten:
+            row = col.row(align=True)
+            row.prop(settings, "texture_flatten_resolution")
+            row.prop(settings, "texture_flatten_samples")
+            col.label(text="Emission exports separately as HDR")
         col.separator()
         col.operator("rextools3.copy_textures", text="Copy Textures", icon='DUPLICATE')
 

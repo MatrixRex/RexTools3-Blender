@@ -52,3 +52,8 @@ class REXTools3EditToolsPanel(bpy.types.Panel):
             box = layout.box()
             box.label(text="Tube Tools", icon='MOD_SCREW')
             box.operator("mesh.subdivide_tube", text="Subdivide Tube", icon='MESH_CYLINDER')
+
+        if not prefs or prefs.enable_tool_sphere_from_ring:
+            box = layout.box()
+            box.label(text="Primitives", icon='MESH_UVSPHERE')
+            box.operator("rextools3.sphere_from_ring", text="Sphere From Ring", icon='MESH_UVSPHERE')

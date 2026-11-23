@@ -66,6 +66,11 @@ class RexTools3DrawRetopoPanel(bpy.types.Panel):
 
         col.separator()
         col.row(align=True).prop(props, "draw_mode", expand=True)
+        if props.draw_mode == 'LASSO':
+            col.row(align=True).prop(props, "lasso_fill", expand=True)
+        elif props.draw_mode == 'CONNECT':
+            col.row(align=True).prop(props, "connect_pick", expand=True)
+            col.row(align=True).prop(props, "connect_fill", expand=True)
 
         col = draw_section(self.layout, "Patch", icon='MOD_SHRINKWRAP')
         col.prop(props, "edge_length")

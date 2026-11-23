@@ -63,6 +63,8 @@ class REXTOOLS3_PT_ExportSettingsPopup(bpy.types.Panel):
         col.use_property_split = True
         col.use_property_decorate = False
         col.prop(settings, "texture_copy_path", text="Path")
+        col.prop(settings, "texture_dilate")
+        col.prop(settings, "texture_conflict")
         col.separator()
         col.operator("rextools3.copy_textures", text="Copy Textures", icon='DUPLICATE')
 

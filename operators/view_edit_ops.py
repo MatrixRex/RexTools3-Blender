@@ -7,6 +7,19 @@ from ..core import surface_mask
 from ..core import edit_layer
 from ..core import view_capture
 from ..core import view_edit_session as session
+from .view_edit_erase_ops import erasing
+
+
+def view_viewport(context):
+    """(context, region, region_3d, space) of the 3D Viewport the button was pressed in, or None."""
+    area = context.area
+    if area is None or area.type != 'VIEW_3D':
+        return None
+    region = next((r for r in area.regions if r.type == 'WINDOW'), None)
+    space = area.spaces.active
+    if region is None or space.region_3d is None:
+        return None
+    return context, region, space.region_3d, space
 
 
 def _edit_object(context):
@@ -26,21 +39,24 @@ class REXTOOLS3_OT_view_edit_generate(bpy.types.Operator):
         if session.busy():
             return False
         props = context.scene.rex_view_edit_props
+        obj = context.active_object
+        if props.mode == 'REFINE':
+            return (obj is not None and obj.type == 'MESH' and context.mode == 'OBJECT'
+                    and view_viewport(context) is not None)
         if props.mode in ('SURFACE', 'SEQUENTIAL'):
-            obj = context.active_object
             return obj is not None and obj.type == 'MESH' and surface_mask.get_mask(obj) is not None
         return session.get()["clean"] is not None
 
     def execute(self, context):
         props = context.scene.rex_view_edit_props
-        if not props.prompt.strip():
+        if props.mode != 'REFINE' and not props.prompt.strip():
             notify.warning("Write what to paint in the mask first")
             return {'CANCELLED'}
         obj = context.active_object
-        if props.mode != 'SCREEN' and obj is not None and obj.mode == 'TEXTURE_PAINT':
+        if props.mode not in ('SCREEN', 'REFINE') and obj is not None and obj.mode == 'TEXTURE_PAINT':
             bpy.ops.rextools3.view_edit_surface_mask_done()
         try:
-            session.generate(props, obj)
+            session.generate(props, obj, view_viewport(context) if props.mode == 'REFINE' else None)
         except Exception as e:
             notify.error(f"View Edit: {e}")
             return {'CANCELLED'}
@@ -81,6 +97,8 @@ class REXTOOLS3_OT_view_edit_revert(bpy.types.Operator):
 
     def execute(self, context):
         obj = _edit_object(context)
+        if erasing(context):
+            bpy.ops.rextools3.view_edit_erase_done()
         if session.get()["obj"] == obj.name:
             session.remove_edit()
         else:
@@ -101,6 +119,8 @@ class REXTOOLS3_OT_view_edit_apply(bpy.types.Operator):
 
     def execute(self, context):
         obj = _edit_object(context)
+        if erasing(context):
+            bpy.ops.rextools3.view_edit_erase_done()
         changed = session.bake_edit(obj, context.scene.rex_view_edit_props)
         notify.success(f"Applied to {', '.join(changed)}. Save Textures to write the files")
         return {'FINISHED'}

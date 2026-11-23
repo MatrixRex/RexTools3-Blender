@@ -12,7 +12,7 @@ from ..core.theme import Theme
 from .drawing import draw_rounded_rect, draw_text
 
 PICK_PX = 14.0
-MODE_NAMES = {'RECT': "Quad", 'STRIP': "Strip", 'LASSO': "Lasso Fill"}
+MODE_NAMES = {'RECT': "Quad", 'STRIP': "Strip", 'LASSO': "Lasso Fill", 'CONNECT': "Connect"}
 _BUTTON_SIZE = (180, 42)
 _STRIP_HEIGHT = 30
 _STRIP_MARGIN = 12
@@ -66,6 +66,16 @@ class DrawRetopoOverlay:
 
     def draw_3d(self):
         try:
+            if self.connect_fill is not None and self.props.draw_mode == 'CONNECT':
+                gpu.state.depth_test_set('NONE')
+                draw('LINES', self.connect_fill.edges(), Theme.COLOR_INFO, 1.5)
+                draw('LINES', self.connect_fill.edges(3), Theme.COLOR_WARNING, 2.0)
+                return
+            if self.fill is not None and self.lasso is not None:
+                gpu.state.depth_test_set('NONE')
+                draw('LINES', self.fill.edges(), Theme.COLOR_INFO, 1.5)
+                draw('LINES', self.fill.edges(3), Theme.COLOR_WARNING, 1.5)   # the fan round a pole
+                return
             grid = self.preview
             if grid is None or self.state not in {'PLACE', 'TWEAK', 'DRAG', 'BEND', 'PATH'}:
                 return
@@ -93,6 +103,11 @@ class DrawRetopoOverlay:
             to2d = lambda co: draw_retopo.to_screen(self.region, self.rv3d, Vector(co))
             if self.state in {'PLACE', 'TWEAK', 'DRAG', 'BEND'}:
                 self._draw_quad_2d(to2d)
+            elif self.lasso is not None:
+                self._draw_lasso_2d()
+            elif self.props.draw_mode == 'CONNECT' and not self.mods[0] \
+                    and self.state in {'IDLE', 'CBRIDGE_A', 'CBRIDGE', 'CHOLE', 'CPAINT', 'CRINGS'}:
+                self._draw_connect_2d(to2d)
             elif self.state == 'PATH' and len(self.path2d) > 1:
                 draw('LINES', segments(self.path2d, self.props.draw_mode == 'LASSO'), Theme.COLOR_SUBTEXT)
             elif self.state in {'RELAX', 'ERASE'} or any(self.mods):
@@ -150,9 +165,39 @@ class DrawRetopoOverlay:
         if self.state in {'TWEAK', 'DRAG', 'BEND'}:
             self._draw_button()
 
+    def _draw_lasso_2d(self):
+        brushing = self.state in {'LGRAB', 'LSMOOTH'}
+        smooth = self.state == 'LSMOOTH' or (self.state == 'LASSO' and self.mods[0])
+        pole = self.lasso_pole_screen()
+        on_pole = pole is not None and self.state == 'LASSO' and (pole - self.mouse).length < PICK_PX
+        if pole is not None:
+            active = on_pole or self.state == 'LCENTER'
+            draw('LINES', circle(pole, PICK_PX, 32), Theme.COLOR_WARNING if active else Theme.COLOR_BORDER,
+                 2.5 if active else 1.0)
+            draw('POINTS', [tuple(pole)], Theme.COLOR_WARNING if active else Theme.COLOR_TEXT, 12.0 if active else 9.0)
+        if not on_pole and self.state != 'LCENTER' and not self._over_button():
+            draw('LINES', circle(self.mouse, self.props.brush_radius),
+                 Theme.COLOR_SUCCESS if smooth else Theme.COLOR_WARNING, 2.0 if brushing else 1.0)
+        self._draw_button()
+
+    def _draw_connect_2d(self, to2d):
+        colors = {'A': Theme.COLOR_SUCCESS, 'B': Theme.COLOR_INFO, 'HOVER': Theme.COLOR_WARNING}
+        for points, kind in self.connect_spans():
+            pts = [p for p in (to2d(co) for co in points) if p is not None]
+            draw('LINES', segments(pts), colors[kind], 3.0)
+            if len(points) > 2 or kind == 'HOVER':
+                draw('POINTS', [tuple(p) for p in pts[:1] + pts[-1:]], Theme.COLOR_TEXT, 7.0)
+        if self.props.connect_pick == 'MICRO' and self.state in {'IDLE', 'CPAINT'}:
+            # The select brush, coloured for the side the stroke paints; red while Ctrl removes.
+            erase = self.mods[1] if self.state == 'IDLE' else self.micro_erase
+            color = Theme.COLOR_ERROR if erase else colors['B' if self.micro_side else 'A']
+            draw('LINES', circle(self.mouse, self.props.brush_radius), color, 2.0 if self.state == 'CPAINT' else 1.0)
+        if self.state in {'CBRIDGE', 'CHOLE', 'CRINGS'}:
+            self._draw_button()
+
     def _draw_button(self):
         x, y, w, h = self._button_rect()
-        hot = self.state == 'TWEAK' and self._over_button()
+        hot = self.state in {'TWEAK', 'LASSO', 'CBRIDGE', 'CHOLE', 'CRINGS'} and self._over_button()
         bg = (0.1, 0.45, 0.2, 0.95) if hot else (0.05, 0.3, 0.12, 0.85)
         draw_rounded_rect(x, y, w, h, bg, Theme.COLOR_SUCCESS, Theme.CORNER_RADIUS)
         label = "Create" if self.patch is None else "Apply"
@@ -164,6 +209,54 @@ class DrawRetopoOverlay:
         """Title and (key, action) pairs for the hint strip."""
         p = self.props
         mode = p.draw_mode
+        if self.state == 'CRINGS':
+            return f"Connect Rings: 1 to {len(self.rings[1])}", [
+                ("Click ring", "add / remove"), ("Wheel inside", "rows"), ("Create / Enter", "add"), ("Esc", "back")]
+        if self.state == 'CBRIDGE_A':
+            return "Bridge: pick the other side", [
+                ("Click border", "other side"), ("Wheel on border", "span"), ("Esc", "back")]
+        if self.state == 'CBRIDGE':
+            b = self.bridge
+            return f"Bridge: {b.rows} rows, {len(b.a) - 1} to {len(b.b) - 1}", [
+                ("Wheel inside", "rows"), ("Shift+Wheel", "slide"), ("F", "fill instead"),
+                ("Create / Enter", "add"), ("Esc", "back")]
+        if self.state == 'CHOLE':
+            h = self.hole[1]
+            other = [("F", "bridge instead")] if self.span_b is not None else []
+            if h.fill == 'POLE':
+                return f"Fill: pole, {h.rings} rings", [
+                    ("Wheel inside", "rings"), ("Ctrl+Wheel", "side cuts"), ("Tab", "quad fill")] + other + [
+                    ("Create / Enter", "add"), ("Esc", "back")]
+            return f"Fill: quads {h.a} x {h.count // 2 - h.a}", [
+                ("Wheel inside", "cuts"), ("Shift+Wheel", "turn corners"), ("Tab", "pole fill")] + other + [
+                ("Create / Enter", "add"), ("Esc", "back")]
+        if mode == 'CONNECT' and self.state in {'IDLE', 'CPAINT'}:
+            fill = "quad" if p.connect_fill == 'QUAD' else "pole"
+            if p.connect_pick == 'MICRO':
+                side = "second side" if self.micro_side else "first side"
+                return f"Connect (Micro): paint the {side}", [
+                    ("Drag", "paint edges"), ("Ctrl drag", "unpaint"), ("Enter", "fill one side"),
+                    ("Tab", f"{fill} fill"), ("M", "quick pick"), ("[ ]", f"brush {p.brush_radius}px"),
+                    ("Esc", "clear side")]
+            return "Connect (Quick)", [
+                ("Click border", "bridge from it"), ("Wheel on border", "span"), ("Click hole", "fill it"),
+                ("Tab", f"{fill} fill"), ("M", "micro pick"), ("1 2 3 4", "modes"), ("Esc", "finish")]
+        if self.lasso is not None:
+            lasso = self.lasso
+            edge = ("Wheel on edge", f"{lasso.count} verts")
+            tail = [("[ ]", f"brush {p.brush_radius}px"), ("Create / Enter", "add"), ("Esc", "discard")]
+            if lasso.fill == 'POLE':
+                return f"Lasso Pole: {lasso.rings} rings x {lasso.count}", [
+                    ("Drag", "grab outline"), ("Shift drag", "smooth"), ("Drag dot", "move pole"), edge,
+                    ("Wheel inside", "rings"), ("Tab", "ring")] + tail
+            if lasso.fill == 'RING':
+                rows = f"{lasso.band} rows" if lasso.band else "edges only"
+                return f"Lasso Ring: {rows} x {lasso.count}", [
+                    ("Drag", "grab outline"), ("Shift drag", "smooth"), edge,
+                    ("Wheel inside", "rows"), ("Tab", "quad fill")] + tail
+            return f"Lasso Quad: {lasso.a} x {lasso.count // 2 - lasso.a}", [
+                ("Drag", "grab outline"), ("Shift drag", "smooth"), edge, ("Wheel inside", "cuts"),
+                ("Ctrl+Wheel", "shift cuts"), ("Shift+Wheel", "turn corners"), ("Tab", "pole fill")] + tail
         if self.state == 'PLACE':
             return f"Quad: corner {len(self.quad) + 1} of 4", [
                 ("LMB", "place corner"), ("Green dot", "snaps to border"),
@@ -187,7 +280,7 @@ class DrawRetopoOverlay:
             return title, [("Wheel", "density"), ("Release", "add"), ("Esc", "cancel")]
         draw = ("LMB", "click corners") if mode == 'RECT' else ("LMB drag", "draw " + MODE_NAMES[mode].lower())
         return f"Draw Retopo: {MODE_NAMES[mode]}", [
-            draw, ("1 2 3", "quad / strip / lasso"), ("Edge", f"{p.edge_length:.3f}"),
+            draw, ("1 2 3 4", "quad / strip / lasso / connect"), ("Edge", f"{p.edge_length:.3f}"),
             ("Shift / Ctrl drag", "relax / erase"), ("[ ]", f"brush {p.brush_radius}px"),
             ("Ctrl+Z", "undo"), ("Esc", "finish")]
 

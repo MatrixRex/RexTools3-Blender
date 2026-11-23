@@ -16,10 +16,23 @@ def _sphere_dirs(n=200):
     return np.c_[np.cos(theta) * np.sin(phi), np.sin(theta) * np.sin(phi), np.cos(phi)]
 
 
-def choose_visible_views(mesh, P, N, centre, dist, fov, count=4, max_points=3000, candidates=64, res=128):
+def _splat_zbuf(view, points, res):
+    """A small depth buffer from dense surface points (much faster than rasterising a big mesh)."""
+    from .mesh_raster import project
+    xy, d = project(view, points)
+    ok = (xy[:, 0] >= 0) & (xy[:, 0] < res) & (xy[:, 1] >= 0) & (xy[:, 1] < res) & (d > 0)
+    zbuf = np.full((res, res), np.inf)
+    np.minimum.at(zbuf, (xy[ok, 1].astype(int), xy[ok, 0].astype(int)), d[ok])
+    return zbuf
+
+
+def choose_visible_views(mesh, P, N, centre, dist, fov, count=4, max_points=3000, candidates=64, res=128,
+                         surface=None):
     """Directions (count, 3) whose cameras see the masked points best, occlusion included: every candidate
     direction around the patch is rendered as a small depth buffer, and points count only where they are the
     nearest surface and face the camera. Greedy coverage, with chosen views kept at least ~25 degrees apart.
+    surface: optional dense points over the whole mesh; the depth buffers are splatted from them instead of
+    rasterising the mesh 64 times.
 
     Returns (directions, share of the points at least one chosen view sees well, counting only points some
     candidate can see at all: faces buried inside the mesh are never shown, so they do not count)."""
@@ -36,7 +49,7 @@ def choose_visible_views(mesh, P, N, centre, dist, fov, count=4, max_points=3000
     for k, d in enumerate(dirs):
         v = look_at_view(centre, d, dist, fov, res)
         xy, dp = project(v, P)
-        zbuf, _, _ = rasterize(v, mesh)
+        zbuf = _splat_zbuf(v, surface, res) if surface is not None else rasterize(v, mesh)[0]
         inside = (xy[:, 0] >= 0) & (xy[:, 0] < res) & (xy[:, 1] >= 0) & (xy[:, 1] < res) & (dp > 0)
         x = np.clip(xy[:, 0].astype(int), 0, res - 1)
         y = np.clip(xy[:, 1].astype(int), 0, res - 1)

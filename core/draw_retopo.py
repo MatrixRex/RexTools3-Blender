@@ -117,6 +117,22 @@ def to_screen(region, rv3d, co):
     return view3d_utils.location_3d_to_region_2d(region, rv3d, co)
 
 
+def seg_dist(p, a, b):
+    """Distance from p to segment ab, and how far along it (0..1) the closest point is."""
+    ab = b - a
+    t = 0.0 if ab.length_squared == 0 else max(0.0, min(1.0, (p - a).dot(ab) / ab.length_squared))
+    return (p - (a + ab * t)).length, t
+
+
+def point_in_polygon(p, pts):
+    """Whether 2D point p lies inside the closed polygon pts (even-odd rule)."""
+    inside = False
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        if (a.y > p.y) != (b.y > p.y) and p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y):
+            inside = not inside
+    return inside
+
+
 def snap(surface, co, offset):
     hit = surface.place(co)
     if hit is None:
@@ -232,7 +248,56 @@ def add_grid(bm, grid, mat_inv, weld_dist, mat_world):
         border.add(verts[0][i]); border.add(verts[ny][i])
     if weld_border(bm, border, old_border, weld_dist, mat_world):
         faces = [f for f in faces if f.is_valid]
+    match_winding(bm, faces)
     return faces
+
+
+def add_fill(bm, fill, mat_inv, weld_dist, mat_world, keep=None):
+    """add_grid for any faces (a draw_retopo_lasso.Fill): adds them and welds the outline to open borders.
+
+    keep maps fill vertex indices to vertices already in the mesh, used as they are.
+    Two neighbours of a face mapped to the same vertex merge, so a quad becomes a triangle.
+    """
+    keep = keep or {}
+    old_border = [v for v in bm.verts if v.is_boundary or v.is_wire or not v.link_edges]
+    verts = [keep[k] if k in keep else bm.verts.new(mat_inv @ Vector(co)) for k, co in enumerate(fill.verts)]
+    for a, b in getattr(fill, 'wires', ()):
+        if bm.edges.get((verts[a], verts[b])) is None:
+            bm.edges.new((verts[a], verts[b]))
+    faces = []
+    for f in fill.faces:
+        ring = [verts[k] for k in f]
+        ring = [v for n, v in enumerate(ring) if v is not ring[n - 1]]
+        if len(set(ring)) < 3:
+            continue
+        try:
+            faces.append(bm.faces.new(ring))
+        except ValueError:
+            pass
+    free = {verts[k] for k in fill.border if k not in keep}
+    if weld_border(bm, free, old_border, weld_dist, mat_world):
+        faces = [f for f in faces if f.is_valid]
+    match_winding(bm, faces)
+    return faces
+
+
+def match_winding(bm, faces):
+    """Turn new faces round if they wind against the faces they join.
+
+    Neighbouring faces run along a shared edge in opposite directions; when most
+    shared edges disagree, the new faces were built facing the other way.
+    """
+    import bmesh
+
+    new = set(faces)
+    vote = 0
+    for f in faces:
+        for loop in f.loops:
+            for other in loop.edge.link_loops:
+                if other.face not in new:
+                    vote += 1 if other.vert is not loop.vert else -1
+    if vote < 0:
+        bmesh.ops.reverse_faces(bm, faces=faces)
 
 
 def weld_border(bm, verts, old_border, weld_dist, mat_world):

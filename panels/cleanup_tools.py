@@ -34,6 +34,7 @@ class RexTools3CleanupToolsPanel(bpy.types.Panel):
         show_clean_box = (
             not prefs or 
             prefs.enable_tool_clean_objects or
+            prefs.enable_tool_straighten_loops or
             (context.mode == 'EDIT_MESH' and (prefs.enable_tool_checker_dissolve or prefs.enable_tool_directional_quads
                                               or prefs.enable_tool_quad_patch or prefs.enable_tool_strip_transition
                                               or prefs.enable_tool_slide_relax or prefs.enable_tool_edge_cleanup))
@@ -69,6 +70,9 @@ class RexTools3CleanupToolsPanel(bpy.types.Panel):
 
             if context.mode == 'EDIT_MESH' and (not prefs or prefs.enable_tool_edge_cleanup):
                 box.operator("rextools3.edge_cleanup", text="Edge Cleanup", icon='AUTOMERGE_OFF')
+
+            if not prefs or prefs.enable_tool_straighten_loops:
+                box.operator("rextools3.straighten_loops", text="Straighten Loops", icon='IPO_LINEAR')
 
         # Clean Modifiers Box
         if not prefs or prefs.enable_tool_clean_modifiers:

@@ -516,44 +516,105 @@ class REXTOOLS3_OT_CopyTextures(Operator):
         return True
 
     def execute(self, context):
-        import shutil
+        import time
         from ..core import notify
-        
+        from ..core import texture_copy, texture_dilate
+
         settings = context.scene.rex_export_settings
         export_groups = get_export_groups(context, settings)
         if not export_groups:
             self.report({'ERROR'}, "No export targets found with current settings.")
             return {'CANCELLED'}
-            
-        # Collect textures per-destination directory
-        # { resolved_dest_dir: set_of_images }
+
+        if settings.texture_flatten:
+            from ..core import texture_flatten_export
+            return texture_flatten_export.execute(self, context, settings, export_groups)
+
+        # Collect textures per-destination directory, with the objects using each (dilation pads from their UVs)
+        # { resolved_dest_dir: { image: set_of_objects } }
         dest_images = {}
-        
+
         for name, data in export_groups.items():
             item_settings = data['settings']
             # Resolve destination directory, fallback to global scene-level setting if empty
             dest_dir = bpy.path.abspath(item_settings.texture_copy_path) if hasattr(item_settings, 'texture_copy_path') and item_settings.texture_copy_path else bpy.path.abspath(settings.texture_copy_path)
-            
+
             if not dest_dir:
                 self.report({'WARNING'}, f"Skipping texture copy for group '{name}': No copy path defined.")
                 continue
-                
+
             if dest_dir not in dest_images:
-                dest_images[dest_dir] = set()
-                
+                dest_images[dest_dir] = {}
+
             # Collect all mesh/object textures for this group
             for obj in data['objects']:
-                dest_images[dest_dir].update(_collect_images_from_object(obj))
-                                        
+                for img in _collect_images_from_object(obj):
+                    dest_images[dest_dir].setdefault(img, set()).add(obj)
+
         total_images = sum(len(imgs) for imgs in dest_images.values())
         if total_images == 0:
             self.report({'WARNING'}, "No textures found in export materials.")
             return {'FINISHED'}
-            
+
+        dilate = settings.texture_dilate
+        mode = settings.texture_conflict
+        max_size = 0 if settings.texture_max_size == 'SOURCE' else int(settings.texture_max_size)
+        scaled_count = 0
+        depsgraph = context.evaluated_depsgraph_get() if dilate else None
+        tris_cache = {}
+
+        def tris_for(img, objs):
+            if not dilate:
+                return None
+            key = frozenset(o.name for o in objs)
+            if key not in tris_cache:
+                tris_cache[key] = texture_dilate.uv_triangles(objs, depsgraph)
+            return tris_cache[key]
+
         copied_count = 0
         skipped_count = 0
+        kept_count = 0
         missing_count = 0
+        dilated_count = 0
+        versions_written = []
         dest_dir_names = set()
+        start = time.perf_counter()
+
+        def copy_one(img, objs, src_path, dest_path, from_memory=True):
+            """Copy one file through the up-to-date check; returns nothing, updates the counts."""
+            nonlocal copied_count, skipped_count, kept_count, dilated_count, scaled_count
+            if batch.is_queued(dest_path):
+                batch.drain()  # another image writes the same file: let it land first, as before
+            target = texture_copy.resolve_target(img, src_path, dest_path, mode, dilate, max_size)
+            if target is None:
+                # up to date (or the source itself), or a changed file kept by Skip / an up-to-date latest version
+                changed = os.path.exists(dest_path) and not texture_copy.same_file(src_path, dest_path) \
+                    and not texture_copy.is_up_to_date(img, src_path, dest_path, dilate, max_size)
+                if changed and mode == 'SKIP':
+                    kept_count += 1
+                else:
+                    skipped_count += 1
+                return
+            queue(img, src_path, target, dest_path, tris_for(img, objs),
+                  texture_copy.save_copy_from_memory if from_memory else None)
+
+        # Reading, dilating and encoding run in worker threads; counts are added up as each one finishes
+        batch = texture_copy.WriteBatch()
+
+        def queue(img, src_path, target, dest_path, tris, save_from_memory):
+            def done(filled, scaled, error):
+                nonlocal copied_count, dilated_count, scaled_count
+                if error is not None:
+                    self.report({'WARNING'}, f"Failed to copy {os.path.basename(target)}: {error}")
+                    return
+                copied_count += 1
+                if scaled:
+                    scaled_count += 1
+                if filled is not None:
+                    dilated_count += 1
+                if target != dest_path:
+                    versions_written.append(os.path.basename(target))
+            batch.write(img, src_path, target, tris, save_from_memory, max_size, done)
         
         for dest_dir, images in dest_images.items():
             if not images:
@@ -569,7 +630,7 @@ class REXTOOLS3_OT_CopyTextures(Operator):
                     
             dest_dir_names.add(os.path.basename(dest_dir) or dest_dir)
             
-            for img in images:
+            for img, objs in images.items():
                 # Handle UDIM / Tiled images
                 is_udim = (img.source == 'TILED') or (img.filepath and ("<UDIM>" in img.filepath or "<udim>" in img.filepath))
                 
@@ -594,27 +655,16 @@ class REXTOOLS3_OT_CopyTextures(Operator):
                         dest_path = os.path.join(dest_dir, tile_filename)
                         if src_path and os.path.isfile(src_path):
                             try:
-                                should_copy = True
-                                if os.path.exists(dest_path):
-                                    try:
-                                        if os.path.samefile(src_path, dest_path):
-                                            should_copy = False
-                                        elif os.path.getmtime(src_path) <= os.path.getmtime(dest_path):
-                                            should_copy = False
-                                    except Exception:
-                                        if os.path.normcase(os.path.abspath(src_path)) == os.path.normcase(os.path.abspath(dest_path)):
-                                            should_copy = False
-                                        else:
-                                            try:
-                                                if os.path.getmtime(src_path) <= os.path.getmtime(dest_path):
-                                                    should_copy = False
-                                            except Exception:
-                                                pass
-                                if should_copy:
-                                    shutil.copy2(src_path, dest_path)
-                                    copied_count += 1
-                                else:
+                                tile_tris = tris_for(img, objs)
+                                if tile_tris is not None:
+                                    tile_tris = texture_dilate.udim_tile(tile_tris, tile.number)
+                                if batch.is_queued(dest_path):
+                                    batch.drain()
+                                target = texture_copy.resolve_target(img, src_path, dest_path, mode, dilate, max_size)
+                                if target is None:
                                     skipped_count += 1
+                                else:
+                                    queue(img, src_path, target, dest_path, tile_tris, None)
                             except Exception as e:
                                 self.report({'WARNING'}, f"Failed to copy tile {tile_filename}: {str(e)}")
                         else:
@@ -650,39 +700,29 @@ class REXTOOLS3_OT_CopyTextures(Operator):
                     continue
                     
                 dest_path = os.path.join(dest_dir, filename)
-                
+
                 try:
-                    should_copy = True
-                    if os.path.exists(dest_path):
-                        try:
-                            if os.path.samefile(src_path, dest_path):
-                                should_copy = False
-                            elif os.path.getmtime(src_path) <= os.path.getmtime(dest_path):
-                                should_copy = False
-                        except Exception:
-                            if os.path.normcase(os.path.abspath(src_path)) == os.path.normcase(os.path.abspath(dest_path)):
-                                should_copy = False
-                            else:
-                                try:
-                                    if os.path.getmtime(src_path) <= os.path.getmtime(dest_path):
-                                        should_copy = False
-                                except Exception:
-                                    pass
-                    if should_copy:
-                        shutil.copy2(src_path, dest_path)
-                        copied_count += 1
-                    else:
-                        skipped_count += 1
+                    copy_one(img, objs, src_path, dest_path)
                 except Exception as e:
                     self.report({'WARNING'}, f"Failed to copy {filename}: {str(e)}")
-                    
+
+        batch.finish()
+
         dest_desc = ", ".join(f"'{name}'" for name in dest_dir_names)
         msg = f"Copied {copied_count} texture(s)"
+        if dilated_count > 0:
+            msg += f" ({dilated_count} dilated)"
+        if scaled_count > 0:
+            msg += f", {scaled_count} scaled down to max {max_size}px"
+        if versions_written:
+            msg += f" as new version {', '.join(versions_written)}"
         if skipped_count > 0:
-            msg += f", {skipped_count} already existed"
+            msg += f", {skipped_count} up to date"
+        if kept_count > 0:
+            msg += f", {kept_count} changed but kept (Skip)"
         if missing_count > 0:
             msg += f", {missing_count} missing"
-        msg += f" in {dest_desc}."
+        msg += f" in {dest_desc} ({time.perf_counter() - start:.1f}s)."
         
         self.report({'INFO'}, msg)
         if copied_count > 0:

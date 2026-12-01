@@ -70,7 +70,7 @@ def resolution(shader, channel, setting):
 
 
 @contextlib.contextmanager
-def bake_state(context, obj, samples):
+def bake_state(context, objects, samples):
     scene = context.scene
     view_layer = context.view_layer
     active = view_layer.objects.active
@@ -81,18 +81,18 @@ def bake_state(context, obj, samples):
     bake = scene.render.bake
     saved_bake = {key: getattr(bake, key) for key in
                   ('use_selected_to_active', 'use_clear', 'margin', 'margin_type', 'target')}
-    hidden = obj.hide_get(view_layer=view_layer)
-    hide_select, hide_render = obj.hide_select, obj.hide_render
+    states = [(obj, obj.hide_get(view_layer=view_layer), obj.hide_select, obj.hide_render) for obj in objects]
     try:
         if mode != 'OBJECT':
             bpy.ops.object.mode_set(mode='OBJECT')
         for other in context.selected_objects:
             other.select_set(False)
-        obj.hide_set(False, view_layer=view_layer)
-        obj.hide_select = False
-        obj.hide_render = False
-        obj.select_set(True)
-        view_layer.objects.active = obj
+        for obj in objects:
+            obj.hide_set(False, view_layer=view_layer)
+            obj.hide_select = False
+            obj.hide_render = False
+            obj.select_set(True)
+        view_layer.objects.active = objects[0]
         scene.render.engine = 'CYCLES'
         scene.cycles.samples = samples
         scene.cycles.use_adaptive_sampling = False
@@ -105,8 +105,9 @@ def bake_state(context, obj, samples):
             setattr(bake, key, value)
         for other in context.selected_objects:
             other.select_set(False)
-        obj.hide_set(hidden, view_layer=view_layer)
-        obj.hide_select, obj.hide_render = hide_select, hide_render
+        for obj, hidden, hide_select, hide_render in states:
+            obj.hide_set(hidden, view_layer=view_layer)
+            obj.hide_select, obj.hide_render = hide_select, hide_render
         for other in selected:
             other.select_set(True)
         view_layer.objects.active = active
@@ -136,17 +137,27 @@ def _route(tree, shader, channel, emission):
     tree.links.new(emission.outputs[0], output.inputs['Surface'])
 
 
-def bake_material(context, obj, material, directory, stem, settings):
+def bake_material(context, objects, material, directory, stem, settings):
+    """Bake the material's maps from one object, or one set of maps from all the objects sharing it.
+
+    Several objects are baked with a 1 px margin, as a wider one could spill over a neighbour's texels; the caller pads the
+    maps from all their UVs instead.
+    """
+    objects = list(objects) if isinstance(objects, (list, tuple)) else [objects]
     shader = principled(material)
     maps = channels(shader)
-    uv = next((uv for uv in obj.data.uv_layers if uv.active_render), obj.data.uv_layers.active)
-    if not uv:
-        raise ValueError(f"'{obj.name}' has no UV map")
-    if any(component < -0.00001 or component > 1.00001 for point in uv.data for component in point.uv):
-        raise ValueError(f"'{obj.name}' needs a UV map inside 0–1 for flattening")
-    uv_name = str(uv.name)
-    targets = {index for index, slot in enumerate(obj.material_slots) if slot.material == material}
-    original_slots = [(index, slot.link, slot.material) for index, slot in enumerate(obj.material_slots)]
+    uv_names = set()
+    for obj in objects:
+        uv = next((uv for uv in obj.data.uv_layers if uv.active_render), obj.data.uv_layers.active)
+        if not uv:
+            raise ValueError(f"'{obj.name}' has no UV map")
+        if any(component < -0.00001 or component > 1.00001 for point in uv.data for component in point.uv):
+            raise ValueError(f"'{obj.name}' needs a UV map inside 0–1 for flattening")
+        uv_names.add(str(uv.name))
+    # An empty name bakes each object's own render UV map.
+    uv_name = uv_names.pop() if len(uv_names) == 1 else ''
+    slots = [(obj, index, slot.link, slot.material)
+             for obj in objects for index, slot in enumerate(obj.material_slots)]
     temporary = []
     images = []
     results = []
@@ -168,10 +179,11 @@ def bake_material(context, obj, material, directory, stem, settings):
         unused_target.image = bpy.data.images.new('RexportUnusedBakeTarget', width=1, height=1, alpha=False)
         images.append(unused_target.image)
         unused.node_tree.nodes.active = unused_target
-        for index, slot in enumerate(obj.material_slots):
+        for obj, index, link, original in slots:
+            slot = obj.material_slots[index]
             slot.link = 'OBJECT'
-            slot.material = copied if index in targets else unused
-        with bake_state(context, obj, settings.texture_flatten_samples):
+            slot.material = copied if original == material else unused
+        with bake_state(context, objects, settings.texture_flatten_samples):
             for channel in maps:
                 hdr = channel == 'Emission'
                 size = resolution(shader, channel, settings.texture_flatten_resolution)
@@ -184,7 +196,8 @@ def bake_material(context, obj, material, directory, stem, settings):
                 _route(tree, shader, channel, emission)
                 context.view_layer.update()
                 status = bpy.ops.object.bake(type='NORMAL' if channel == 'Normal' else 'EMIT',
-                                            normal_space='TANGENT', margin=8, margin_type='EXTEND',
+                                            normal_space='TANGENT', margin=8 if len(objects) == 1 else 1,
+                                            margin_type='EXTEND',
                                             use_selected_to_active=False, use_clear=True,
                                             target='IMAGE_TEXTURES', save_mode='INTERNAL', uv_layer=uv_name)
                 if 'FINISHED' not in status:
@@ -199,7 +212,7 @@ def bake_material(context, obj, material, directory, stem, settings):
                 bpy.data.images.remove(image)
         return results
     finally:
-        for index, link, original in original_slots:
+        for obj, index, link, original in slots:
             slot = obj.material_slots[index]
             slot.link = 'OBJECT'
             slot.material = original

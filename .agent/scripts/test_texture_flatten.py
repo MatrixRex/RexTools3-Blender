@@ -130,6 +130,39 @@ try:
         assert len(planned) == 1
         assert planned[0][3] == obj.name
         passed.append('Export target resolution and deterministic filenames')
+        # two objects with their own UV halves share one material: one map, each half from its own object
+        shared = bpy.data.materials.new('SharedCheckMaterial')
+        created_materials.append(shared)
+        shared.use_nodes = True
+        info = shared.node_tree.nodes.new('ShaderNodeObjectInfo')
+        shared.node_tree.links.new(info.outputs['Color'],
+                                   shared.node_tree.nodes['Principled BSDF'].inputs['Base Color'])
+        halves = []
+        for name, low, high, colour in (('LeftHalf', 0.0, 0.5, (1, 0, 0, 1)), ('RightHalf', 0.5, 1.0, (0, 1, 0, 1))):
+            half = mesh.copy()
+            created_meshes.append(half)
+            half.materials.clear()
+            half.materials.append(shared)
+            for point, coord in zip(half.uv_layers[0].data, [(low, 0), (high, 0), (high, 1), (low, 1)]):
+                point.uv = coord
+            part = bpy.data.objects.new(name, half)
+            part.color = colour
+            created_objects.append(part)
+            scene.collection.objects.link(part)
+            halves.append(part)
+        bpy.context.view_layer.update()
+        both = export.jobs(bpy.context, settings, {'A': {'objects': [halves[0]], 'settings': settings},
+                                                   'B': {'objects': [halves[1]], 'settings': settings}})
+        assert len(both) == 1 and both[0][3] == shared.name and both[0][0] == halves
+        shared_maps = flatten.bake_material(bpy.context, halves, shared, directory, 'Shared', settings)
+        pixels = image_values(shared_maps[0][1], True)
+        report_close(pixels[16, 8, :3], (1, 0, 0))
+        report_close(pixels[16, 24, :3], (0, 1, 0))
+        assert all(part.material_slots[0].material == shared and part.material_slots[0].link == 'DATA'
+                   for part in halves)
+        passed.append('Objects sharing a material bake into one map')
+        original_counts = (len(bpy.data.materials), len(bpy.data.images))
+        bpy.context.view_layer.objects.active = obj
         output = nt.nodes.get('Material Output')
         nt.links.new(mix.outputs[0], output.inputs['Surface'])
         assert flatten.principled(material) == shader

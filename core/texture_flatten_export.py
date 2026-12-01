@@ -63,8 +63,9 @@ def _write(source, destination):
 
 
 def jobs(context, settings, export_groups):
-    result = {}
-    used_paths = {}
+    """(objects, material, destination, stem) per set of maps. Objects sharing a material and a Texture Copy
+    folder share one set, named after the material; a material on one object is named after the object."""
+    users = {}
     for group in export_groups.values():
         effective = group['settings']
         folder = getattr(effective, 'texture_copy_path', '') or settings.texture_copy_path
@@ -76,27 +77,35 @@ def jobs(context, settings, export_groups):
                 continue
             if obj.name not in context.view_layer.objects or obj.hide_viewport:
                 raise ValueError(f"'{obj.name}' is not available for baking in the current view layer")
-            materials = list(dict.fromkeys(slot.material for slot in obj.material_slots if slot.material))
-            for material in materials:
-                key = (obj, material, os.path.normcase(destination))
-                if key in result:
-                    continue
-                shader = texture_flatten.principled(material)
-                stem = bpy.path.clean_name(obj.name if len(materials) == 1 else f"{obj.name}_{material.name}")
-                path_key = os.path.normcase(os.path.join(destination, stem))
-                if path_key in used_paths and used_paths[path_key] != key:
-                    raise ValueError(f"Flattened texture filename collision for '{stem}'")
-                used_paths[path_key] = key
-                inputs = {os.path.normcase(os.path.realpath(bpy.path.abspath(image.filepath, library=image.library)))
-                          for image in export_texture_utils._collect_images_from_material(material) if image.filepath}
-                for channel in texture_flatten.channels(shader):
-                    suffix = {'Base Color': 'color', 'Emission': 'emission'}.get(channel, channel.lower())
-                    extension = 'exr' if channel == 'Emission' else 'png'
-                    output = os.path.normcase(os.path.realpath(os.path.join(destination, f"{stem}_{suffix}.{extension}")))
-                    if output in inputs:
-                        raise ValueError(f"Flattening would overwrite a source texture for '{obj.name}'; choose a separate Texture Copy folder")
-                result[key] = (obj, material, destination, stem)
-    return list(result.values())
+            for material in dict.fromkeys(slot.material for slot in obj.material_slots if slot.material):
+                entry = users.setdefault((material, os.path.normcase(destination)), (material, destination, []))
+                if obj not in entry[2]:
+                    entry[2].append(obj)
+    result = []
+    used_paths = set()
+    for material, destination, objects in users.values():
+        shader = texture_flatten.principled(material)
+        if len(objects) > 1:
+            stem = bpy.path.clean_name(material.name)
+        else:
+            obj = objects[0]
+            count = len({slot.material for slot in obj.material_slots if slot.material})
+            stem = bpy.path.clean_name(obj.name if count == 1 else f"{obj.name}_{material.name}")
+        path_key = os.path.normcase(os.path.join(destination, stem))
+        if path_key in used_paths:
+            raise ValueError(f"Flattened texture filename collision for '{stem}'")
+        used_paths.add(path_key)
+        inputs = {os.path.normcase(os.path.realpath(bpy.path.abspath(image.filepath, library=image.library)))
+                  for image in export_texture_utils._collect_images_from_material(material) if image.filepath}
+        for channel in texture_flatten.channels(shader):
+            suffix = {'Base Color': 'color', 'Emission': 'emission'}.get(channel, channel.lower())
+            extension = 'exr' if channel == 'Emission' else 'png'
+            output = os.path.normcase(os.path.realpath(os.path.join(destination, f"{stem}_{suffix}.{extension}")))
+            if output in inputs:
+                raise ValueError(f"Flattening would overwrite a source texture for '{material.name}'; "
+                                 "choose a separate Texture Copy folder")
+        result.append((objects, material, destination, stem))
+    return result
 
 
 def execute(operator, context, settings, export_groups):
@@ -112,14 +121,17 @@ def execute(operator, context, settings, export_groups):
         return {'CANCELLED'}
     counts = {'written': 0, 'unchanged': 0, 'kept': 0}
     failed = 0
-    for obj, material, destination, stem in pending:
+    for objects, material, destination, stem in pending:
         try:
             with tempfile.TemporaryDirectory(prefix='rexport_flatten_') as directory:
-                maps = texture_flatten.bake_material(context, obj, material, directory, stem, settings)
-                triangles = texture_dilate.uv_triangles([obj], context.evaluated_depsgraph_get()) if settings.texture_dilate else None
+                maps = texture_flatten.bake_material(context, objects, material, directory, stem, settings)
+                # A shared map was baked with almost no margin, so it is padded even with Dilate off.
+                pad = settings.texture_dilate or len(objects) > 1
+                triangles = texture_dilate.uv_triangles(objects, context.evaluated_depsgraph_get()) if pad else None
                 for channel, source, size in maps:
                     if triangles is not None:
-                        texture_dilate.dilate_file(source, triangles)
+                        # A shared map's islands may lack a baked ring, so none is counted as used.
+                        texture_dilate.dilate_file(source, triangles, keep_edge=0 if len(objects) > 1 else 1)
                     target, status = _target_path(source, os.path.join(destination, os.path.basename(source)),
                                                   settings.texture_conflict)
                     if target:
@@ -127,7 +139,8 @@ def execute(operator, context, settings, export_groups):
                     counts[status] += 1
         except Exception as error:
             failed += 1
-            message = f"Could not flatten {obj.name} / {material.name}: {error}"
+            names = ', '.join(obj.name for obj in objects)
+            message = f"Could not flatten {names} / {material.name}: {error}"
             operator.report({'WARNING'}, message)
             notify.warning(message)
             import traceback

@@ -32,7 +32,7 @@
     try { body = JSON.parse(text); } catch (e) { return; }
     const msg = { __rex: "tripo-net", url: String(url), method: String(method || "GET").toUpperCase(), status, body, t: Date.now() };
     if (/\/progress/.test(msg.url)) msg.ids = progressIds(reqBody);
-    if (/\/project\/detail|\/operation\//.test(msg.url)) {
+    if (/\/project\/detail|\/operation\/|\/user\/profile/.test(msg.url)) {
       recent.push(msg);
       if (recent.length > KEEP) recent.shift();
     }

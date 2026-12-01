@@ -83,7 +83,13 @@ def handle(handler, method: str) -> bool:
 
     if method == "POST" and path == "/bridge/runner":
         data = _read_json(handler)
-        tripo_bridge.heartbeat(data.get("logged_in", False), data.get("credits"))
+        changed = tripo_bridge.heartbeat(
+            data.get("logged_in", False),
+            data.get("credits"),
+            runner_id=data.get("runner_id") or "default",
+        )
+        if changed and hasattr(handler, "_on_runner_state_changed"):
+            handler._on_runner_state_changed()
         _json(handler, origin, 200, {"ok": True, "pending": tripo_bridge.pending_count()})
         return True
 

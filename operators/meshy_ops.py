@@ -83,10 +83,22 @@ class REXTOOLS3_OT_meshy_check_balance(Operator):
         props = getattr(context.scene, "rex_meshy_props", None)
 
         if props and props.provider == "TRIPO":
-            if tripo_bridge.runner_ready() and tripo_bridge.STATE["credits"] >= 0:
-                notify.success(f"Tripo Connected! Balance: {tripo_bridge.STATE['credits']} credits")
+            from .ai_web_bridge import ensure_bridge_server, BRIDGE_STATE
+            if not ensure_bridge_server():
+                notify.error("Could not start local bridge server on port 28394 (is another Blender instance running?).")
+                return {'FINISHED'}
+            if tripo_bridge.runner_ready():
+                credits = tripo_bridge.STATE["credits"]
+                if credits >= 0:
+                    notify.success(f"Tripo Connected! Balance: {credits} credits")
+                else:
+                    notify.success("Tripo Connected!")
+            elif tripo_bridge.runner_connected():
+                notify.warning("Tripo Studio tab found, but not logged in. Log in on studio.tripo3d.ai.")
+            elif (time.time() - BRIDGE_STATE.get("last_client_poll_time", 0.0)) < 5.0:
+                notify.warning("Extension connected, but no Tripo Studio tab responded. Open or refresh studio.tripo3d.ai.")
             else:
-                notify.warning("Tripo Studio tab not connected. Open studio.tripo3d.ai in Chrome and log in.")
+                notify.warning("RexTools3 Chrome extension not connected. Make sure it is enabled in chrome://extensions.")
             return {'FINISHED'}
 
         api_key = meshy_workers._get_api_key(context)
@@ -178,7 +190,8 @@ class REXTOOLS3_OT_meshy_image_to_mesh(Operator):
             worker_args=args,
             target_obj_name="",
             replace_selected=False,
-            result_name=model_name
+            result_name=model_name,
+            has_texture=bool(spec.texture),
         )
 
         notify.info(f"Queued '{task_title}' for {provider.label} 3D generation.")

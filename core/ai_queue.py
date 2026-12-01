@@ -73,7 +73,7 @@ def _dispatch_task_queue():
 
 
 def _queue_task(title: str, task_type: str, worker_target, worker_args, target_obj_name="", replace_selected=True, temp_files=None,
-                result_name=""):
+                result_name="", has_texture: bool = False):
     """Enqueue a new task and dispatch worker threads if slots are available."""
     global _TIMER_REGISTERED
     task_id = f"task_{int(time.time() * 1000)}_{len(TASK_QUEUE)}"
@@ -88,6 +88,7 @@ def _queue_task(title: str, task_type: str, worker_target, worker_args, target_o
         "target_obj_name": target_obj_name,
         "replace_selected": replace_selected,
         "result_name": result_name,
+        "has_texture": bool(has_texture),
         "result_filepath": "",
         "temp_files": list(temp_files or []),
         "error": None,
@@ -234,7 +235,8 @@ def _meshy_task_timer():
                         new_mesh = _replace_or_import_mesh(
                             result_path,
                             target_name,
-                            replace_selected=False
+                            replace_selected=False,
+                            switch_to_material_preview=bool(task.get("has_texture", False)),
                         )
                         result_name = task.get("result_name", "")
                         if result_name:
@@ -252,7 +254,8 @@ def _meshy_task_timer():
                         new_mesh = _replace_or_import_mesh(
                             result_path,
                             target_name,
-                            replace_selected=replace_sel
+                            replace_selected=replace_sel,
+                            switch_to_material_preview=(task_type in ('RETEXTURE', 'CHAINED_UNWRAP_TEXTURE')),
                         )
                         if props:
                             props.last_imported_object = new_mesh.name

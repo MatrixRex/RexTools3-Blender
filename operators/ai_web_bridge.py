@@ -102,6 +102,22 @@ class BridgeHTTPRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _on_runner_state_changed(self):
+        def _redraw():
+            try:
+                for win in bpy.context.window_manager.windows:
+                    for area in win.screen.areas:
+                        if area.type == 'VIEW_3D':
+                            area.tag_redraw()
+            except Exception:
+                pass
+            return None
+
+        try:
+            bpy.app.timers.register(_redraw, first_interval=0.0)
+        except Exception:
+            pass
+
     def _handle_status(self):
         resp_data = {
             "active": BRIDGE_STATE["active"],
@@ -114,6 +130,8 @@ class BridgeHTTPRequestHandler(BaseHTTPRequestHandler):
             "ack_received": BRIDGE_STATE["ack_received"],
             "port": BRIDGE_STATE["port"],
             "pending_jobs": tripo_bridge.pending_count(),
+            "runner_ready": tripo_bridge.runner_ready(),
+            "runner_connected": tripo_bridge.runner_connected(),
         }
         body = json.dumps(resp_data).encode("utf-8")
         self.send_response(200)

@@ -12,6 +12,8 @@
   const projects = {};  // project_id  -> { model_url, visibility, seen }
   const listeners = [];
   let lastProgress = null; // newest row, for polls whose ids could not be read
+  let netLoggedIn = false;
+  let netCredits = -1;
 
   function noteProgress(items, ids, t) {
     (Array.isArray(items) ? items : []).forEach((it, i) => {
@@ -26,9 +28,20 @@
   window.addEventListener("message", (e) => {
     const m = e.data;
     if (e.source !== window || !m || m.__rex !== "tripo-net") return;
+    if (m.status === 401 || m.status === 403) {
+      netLoggedIn = false;
+      return;
+    }
     const data = m.body && m.body.data;
     if (!data) return;
     const t = m.t || Date.now();
+
+    if (m.body.code === 0 && /\/(user\/profile|operation\/|message\/new|project\/detail)/.test(m.url)) {
+      netLoggedIn = true;
+    }
+    if (data.wallet && typeof data.wallet.total_credit === "number" && data.wallet.total_credit >= 0) {
+      netCredits = Math.round(data.wallet.total_credit);
+    }
 
     if (/\/operation\//.test(m.url) && m.method === "POST" && data.operator_id) {
       if (!m.replay) listeners.slice().forEach((l) => l({ operator_id: data.operator_id, project_id: data.project_id || "", at: t, url: m.url }));
@@ -58,4 +71,6 @@
   /** Progress of operator `id`; without an id match, the newest progress row received after `since`. */
   T.operator = (id, since) => ops[id] || (lastProgress && lastProgress.t >= (since || 0) ? lastProgress : null);
   T.project = (id) => projects[id] || null;
+  T.netLoggedIn = () => netLoggedIn;
+  T.netCredits = () => netCredits;
 })();

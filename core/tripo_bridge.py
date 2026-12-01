@@ -11,6 +11,7 @@ import threading
 
 _LOCK = threading.RLock()
 JOBS = {}
+_RUNNERS = {}  # runner_id -> {"seen": float, "logged_in": bool, "credits": int}
 
 # Updated by the extension heartbeat (core/tripo_bridge_http.py).
 STATE = {
@@ -19,23 +20,78 @@ STATE = {
     "credits": -1,        # Tripo wallet balance reported by the tab
 }
 
-RUNNER_TIMEOUT = 6.0      # seconds without heartbeat before the tab counts as gone
+RUNNER_TIMEOUT = 20.0     # seconds without heartbeat before the tab counts as gone
 FINISHED = ("done", "failed", "cancelled")
 
 
+def _sync_state_locked(now=None):
+    if now is None:
+        now = time.time()
+    stale = [rid for rid, info in _RUNNERS.items() if (now - info["seen"]) >= RUNNER_TIMEOUT]
+    for rid in stale:
+        _RUNNERS.pop(rid, None)
+
+    if not _RUNNERS:
+        STATE["runner_seen"] = 0.0
+        STATE["logged_in"] = False
+        return
+
+    STATE["runner_seen"] = max(info["seen"] for info in _RUNNERS.values())
+    logged_runners = [info for info in _RUNNERS.values() if info["logged_in"]]
+    STATE["logged_in"] = bool(logged_runners)
+    with_credits = [info for info in logged_runners if info["credits"] >= 0]
+    if with_credits:
+        STATE["credits"] = max(with_credits, key=lambda info: info["seen"])["credits"]
+
+
+def _touch_active_runner():
+    with _LOCK:
+        now = time.time()
+        prev = _RUNNERS.get("job")
+        _RUNNERS["job"] = {
+            "seen": now,
+            "logged_in": True,
+            "credits": prev["credits"] if prev else -1,
+        }
+        _sync_state_locked(now)
+
+
 def runner_ready() -> bool:
-    return (time.time() - STATE["runner_seen"]) < RUNNER_TIMEOUT and STATE["logged_in"]
+    with _LOCK:
+        _sync_state_locked()
+        return (time.time() - STATE["runner_seen"]) < RUNNER_TIMEOUT and STATE["logged_in"]
 
 
 def runner_connected() -> bool:
-    return (time.time() - STATE["runner_seen"]) < RUNNER_TIMEOUT
+    with _LOCK:
+        _sync_state_locked()
+        return (time.time() - STATE["runner_seen"]) < RUNNER_TIMEOUT
 
 
-def heartbeat(logged_in: bool, credits=None):
-    STATE["runner_seen"] = time.time()
-    STATE["logged_in"] = bool(logged_in)
-    if isinstance(credits, (int, float)) and credits >= 0:
-        STATE["credits"] = int(credits)
+def heartbeat(logged_in: bool, credits=None, runner_id="default") -> bool:
+    with _LOCK:
+        now = time.time()
+        _sync_state_locked(now)
+        before = (
+            (now - STATE["runner_seen"]) < RUNNER_TIMEOUT and STATE["logged_in"],
+            (now - STATE["runner_seen"]) < RUNNER_TIMEOUT,
+            STATE["credits"],
+        )
+        rid = str(runner_id or "default")
+        prev_credits = _RUNNERS.get(rid, {}).get("credits", -1)
+        parsed_credits = int(credits) if isinstance(credits, (int, float)) and credits >= 0 else prev_credits
+        _RUNNERS[rid] = {
+            "seen": now,
+            "logged_in": bool(logged_in),
+            "credits": parsed_credits,
+        }
+        _sync_state_locked(now)
+        after = (
+            (now - STATE["runner_seen"]) < RUNNER_TIMEOUT and STATE["logged_in"],
+            (now - STATE["runner_seen"]) < RUNNER_TIMEOUT,
+            STATE["credits"],
+        )
+        return before != after
 
 
 def create_job(kind: str, params: dict, files: dict, out_dir: str) -> dict:
@@ -84,6 +140,7 @@ def claim_next():
         job = queued[0]
         job["status"] = "running"
         job["message"] = "Starting..."
+        _touch_active_runner()
         return public_view(job)
 
 
@@ -108,6 +165,7 @@ def input_path(job_id: str, name: str) -> str:
 def update(job_id: str, progress=None, message=None) -> bool:
     """Record progress from the extension. Returns False if the job was cancelled."""
     with _LOCK:
+        _touch_active_runner()
         job = JOBS.get(job_id)
         if not job:
             return False
@@ -122,6 +180,7 @@ def update(job_id: str, progress=None, message=None) -> bool:
 
 def finish(job_id: str, result_path: str):
     with _LOCK:
+        _touch_active_runner()
         job = JOBS.get(job_id)
         if job and job["status"] != "cancelled":
             job["result_path"] = result_path
@@ -131,6 +190,7 @@ def finish(job_id: str, result_path: str):
 
 def fail(job_id: str, error: str):
     with _LOCK:
+        _touch_active_runner()
         job = JOBS.get(job_id)
         if job and job["status"] not in FINISHED:
             job["error"] = str(error)[:300]

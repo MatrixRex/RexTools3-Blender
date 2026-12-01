@@ -148,7 +148,7 @@ def _bbox_center_and_size(corners):
     return (mn + mx) * 0.5, (mx - mn).length
 
 
-def _import_retopo_mesh(result_path: str, high_obj_name: str):
+def _import_retopo_mesh(result_path: str, high_obj_name: str, switch_to_material_preview: bool = False):
     """
     Import a retopologized model next to its high-poly source.
     The source object is kept intact, renamed to '<name>_high' and hidden; the new mesh takes the
@@ -232,11 +232,17 @@ def _import_retopo_mesh(result_path: str, high_obj_name: str):
     bpy.ops.object.select_all(action='DESELECT')
     new_mesh.select_set(True)
     bpy.context.view_layer.objects.active = new_mesh
-    _set_material_shading()
+    if switch_to_material_preview:
+        _set_material_shading()
     return new_mesh
 
 
-def _replace_or_import_mesh(result_path: str, target_obj_name: str = "", replace_selected: bool = True):
+def _replace_or_import_mesh(
+    result_path: str,
+    target_obj_name: str = "",
+    replace_selected: bool = True,
+    switch_to_material_preview: bool = False,
+):
     """
     Imports the generated GLB model from Meshy.
     If replace_selected is True and target_obj exists, replaces the target object in-place:
@@ -314,7 +320,8 @@ def _replace_or_import_mesh(result_path: str, target_obj_name: str = "", replace
     bpy.context.view_layer.objects.active = new_mesh
 
     # Switch viewport shading so user immediately sees the textures/materials!
-    _set_material_shading()
+    if switch_to_material_preview:
+        _set_material_shading()
 
     return new_mesh
 

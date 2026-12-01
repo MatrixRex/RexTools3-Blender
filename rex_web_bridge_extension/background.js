@@ -41,13 +41,133 @@ function updateExtensionStatusIcon(connected) {
 updateExtensionStatusIcon(false);
 
 let lastRunnerTabOpen = 0;
+let lastTripoPing = 0;
 
-async function ensureTripoRunnerTab() {
+function bufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  const chunk = 0x8000;
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function base64ToUint8Array(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || !msg.type) return false;
+
+  if (msg.type === "REX_BRIDGE_JSON") {
+    const method = msg.method || "GET";
+    const headers = { "X-Rex-Bridge": "1" };
+    if (msg.body !== undefined && msg.body !== null) {
+      headers["Content-Type"] = "application/json";
+    }
+    fetch(`${BRIDGE_BASE_URL}${msg.path}`, {
+      method,
+      headers,
+      body: msg.body !== undefined && msg.body !== null ? JSON.stringify(msg.body) : undefined,
+    })
+      .then(async (res) => {
+        let json = null;
+        if (res.status !== 204) {
+          try { json = await res.json(); } catch (e) {}
+        }
+        sendResponse({ ok: res.ok, status: res.status, json });
+      })
+      .catch((err) => {
+        sendResponse({ ok: false, status: 0, error: err && err.message ? err.message : String(err) });
+      });
+    return true;
+  }
+
+  if (msg.type === "REX_BRIDGE_GET_FILE") {
+    fetch(`${BRIDGE_BASE_URL}${msg.path}`, {
+      method: "GET",
+      headers: { "X-Rex-Bridge": "1" },
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          sendResponse({ ok: false, status: res.status });
+          return;
+        }
+        const buf = await res.arrayBuffer();
+        sendResponse({ ok: true, status: res.status, base64: bufferToBase64(buf) });
+      })
+      .catch((err) => {
+        sendResponse({ ok: false, status: 0, error: err && err.message ? err.message : String(err) });
+      });
+    return true;
+  }
+
+  if (msg.type === "REX_BRIDGE_POST_FILE") {
+    try {
+      const bytes = base64ToUint8Array(msg.base64 || "");
+      fetch(`${BRIDGE_BASE_URL}${msg.path}`, {
+        method: "POST",
+        headers: {
+          "X-Rex-Bridge": "1",
+          "Content-Type": "application/octet-stream",
+        },
+        body: bytes,
+      })
+        .then((res) => sendResponse({ ok: res.ok, status: res.status }))
+        .catch((err) => {
+          sendResponse({ ok: false, status: 0, error: err && err.message ? err.message : String(err) });
+        });
+    } catch (err) {
+      sendResponse({ ok: false, status: 0, error: err && err.message ? err.message : String(err) });
+    }
+    return true;
+  }
+
+  return false;
+});
+
+async function pingTripoTabs(forceWake) {
+  const now = Date.now();
+  if (!forceWake && now - lastTripoPing < 3000) return;
+  if (forceWake && now - lastTripoPing < 1000) return;
+  lastTripoPing = now;
+
   const tabs = await chrome.tabs.query({ url: "*://studio.tripo3d.ai/*" });
-  if (tabs.length > 0 || Date.now() - lastRunnerTabOpen < 20000) return;
-  lastRunnerTabOpen = Date.now();
-  console.log("[RexTools3 Background] Opening Tripo Studio tab for queued job...");
-  await chrome.tabs.create({ url: "https://studio.tripo3d.ai", active: false });
+  if (tabs.length === 0) {
+    if (forceWake && now - lastRunnerTabOpen >= 20000) {
+      lastRunnerTabOpen = now;
+      console.log("[RexTools3 Background] Opening Tripo Studio tab for queued job...");
+      await chrome.tabs.create({ url: "https://studio.tripo3d.ai", active: false });
+    }
+    return;
+  }
+
+  let anyResponded = false;
+  await Promise.all(
+    tabs.map(async (tab) => {
+      if (tab.discarded) return;
+      try {
+        const res = await chrome.tabs.sendMessage(tab.id, { type: "REX_TRIPO_PING" });
+        if (res && res.ok) anyResponded = true;
+      } catch (e) {
+        // Content script may be stale (before extension reload) or tab still loading
+      }
+    })
+  );
+
+  if (forceWake && !anyResponded && now - lastRunnerTabOpen >= 20000) {
+    lastRunnerTabOpen = now;
+    console.log("[RexTools3 Background] Reloading unresponsive/discarded Tripo Studio tab for queued job...");
+    try {
+      await chrome.tabs.reload(tabs[0].id);
+    } catch (e) {}
+  }
 }
 
 async function checkBridgeStatus() {
@@ -66,9 +186,9 @@ async function checkBridgeStatus() {
     // Successful ping: show green dot on extension icon
     updateExtensionStatusIcon(true);
 
-    // Blender queued a Tripo Studio job: make sure a Studio tab exists to run it (opened in the background).
-    if (status.pending_jobs > 0) {
-      await ensureTripoRunnerTab();
+    // Wake or ping Tripo Studio tabs when runner isn't ready (or when a job is queued).
+    if (!status.runner_ready || status.pending_jobs > 0) {
+      await pingTripoTabs(status.pending_jobs > 0);
     }
 
     if (

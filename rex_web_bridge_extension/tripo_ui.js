@@ -9,12 +9,11 @@
   // ───────────── timing: a Worker ticker keeps running while the tab is hidden ─────────────
   const TICK_MS = 250;
   const waiters = [];
-  let tickCount = 0;
 
   function onTick() {
-    tickCount++;
+    const now = Date.now();
     for (let i = waiters.length - 1; i >= 0; i--) {
-      if (tickCount >= waiters[i].at) waiters.splice(i, 1)[0].resolve();
+      if (now >= waiters[i].at) waiters.splice(i, 1)[0].resolve();
     }
   }
 
@@ -29,9 +28,10 @@
     } catch (e) {
       fallback();
     }
+    document.addEventListener("visibilitychange", onTick);
   })();
 
-  T.sleep = (ms) => new Promise((resolve) => waiters.push({ at: tickCount + Math.max(1, Math.round(ms / TICK_MS)), resolve }));
+  T.sleep = (ms) => new Promise((resolve) => waiters.push({ at: Date.now() + Math.max(0, ms || 0), resolve }));
 
   // ───────────── finding things ─────────────
   const isVisible = (el) => !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
@@ -153,11 +153,20 @@
   };
 
   T.credits = function () {
-    const upgrade = T.byText("button", /^Upgrade$/);
-    const pill = upgrade && upgrade.parentElement;
+    const btn = T.byText("button", /^(Upgrade|Top Up|Buy Credits|Subscribe)$/i);
+    const pill = btn && btn.parentElement;
     const m = pill && textOf(pill).match(/(\d[\d,]*)/);
-    return m ? parseInt(m[1].replace(/,/g, ""), 10) : -1;
+    if (m) return parseInt(m[1].replace(/,/g, ""), 10);
+    return typeof T.netCredits === "function" ? T.netCredits() : -1;
   };
 
-  T.loggedIn = () => T.credits() >= 0;
+  T.loggedIn = () => {
+    if (T.credits() >= 0) return true;
+    if (typeof T.netLoggedIn === "function" && T.netLoggedIn()) return true;
+    return (
+      location.pathname.startsWith("/workspace") &&
+      !!document.querySelector('a[href^="/workspace/"]') &&
+      !T.byText("button,a", /^(Log\s*in|Sign\s*in)$/i)
+    );
+  };
 })();

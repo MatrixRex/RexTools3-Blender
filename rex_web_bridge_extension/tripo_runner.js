@@ -16,11 +16,13 @@
   const RESUME_KEY = "rexPendingJob";
   const FINISH_KEY = "rexFinishJob";
   const GENERATE_PATH = "/workspace/generate";
+  const RUNNER_ID = Math.random().toString(36).slice(2, 10);
   const log = (...a) => console.log("%c[RexTools3 Tripo]", "color:#00ff88;font-weight:bold", ...a);
 
   class CancelError extends Error {}
 
   let dirty = false; // the page has been used by a job, so the next one starts from a fresh load
+  let bridgeErrorLogged = false;
 
   // ───────────── Blender bridge ─────────────
   const bridge = (path, opts) => {
@@ -29,16 +31,97 @@
     return fetch(BRIDGE + path, o);
   };
 
+  function hasRuntimeProxy() {
+    return typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.sendMessage === "function";
+  }
+
+  function bufferToBase64(buf) {
+    const bytes = new Uint8Array(buf);
+    const chunk = 0x8000;
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function base64ToUint8Array(b64) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  async function bridgeRpc(path, method, payload) {
+    if (hasRuntimeProxy()) {
+      try {
+        const res = await chrome.runtime.sendMessage({
+          type: "REX_BRIDGE_JSON",
+          path,
+          method: method || "GET",
+          body: payload,
+        });
+        if (res && typeof res.status === "number" && res.status > 0) {
+          return res;
+        }
+        throw new Error((res && res.error) || "Bridge proxy unreachable");
+      } catch (e) {
+        // Fall back to direct fetch if runtime proxy failed
+        try {
+          const res = await bridge(path, {
+            method: method || "GET",
+            headers: payload !== undefined ? { "Content-Type": "application/json" } : {},
+            body: payload !== undefined ? JSON.stringify(payload) : undefined,
+          });
+          let json = null;
+          if (res.status !== 204) {
+            try { json = await res.json(); } catch (_) {}
+          }
+          return { ok: res.ok, status: res.status, json };
+        } catch (directErr) {
+          throw e;
+        }
+      }
+    }
+    const res = await bridge(path, {
+      method: method || "GET",
+      headers: payload !== undefined ? { "Content-Type": "application/json" } : {},
+      body: payload !== undefined ? JSON.stringify(payload) : undefined,
+    });
+    let json = null;
+    if (res.status !== 204) {
+      try { json = await res.json(); } catch (_) {}
+    }
+    return { ok: res.ok, status: res.status, json };
+  }
+
   async function bridgeJson(path, payload) {
-    const res = await bridge(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-    return res.ok ? res.json() : {};
+    const res = await bridgeRpc(path, "POST", payload);
+    return res.ok && res.json ? res.json : {};
+  }
+
+  async function bridgeNext() {
+    const res = await bridgeRpc("/jobs/next", "GET");
+    return res.status === 200 ? res.json : null;
   }
 
   async function getFile(job, name, fallbackName, type) {
-    const res = await bridge(`/jobs/${job.id}/input/${name}`);
-    if (!res.ok) throw new Error(`Could not read '${name}' from Blender (HTTP ${res.status}).`);
     const info = (job.files || {})[name] || {};
-    return new File([await res.arrayBuffer()], info.name || fallbackName, { type });
+    const path = `/jobs/${job.id}/input/${name}`;
+    try {
+      const res = await bridge(path);
+      if (!res.ok) throw new Error(`Could not read '${name}' from Blender (HTTP ${res.status}).`);
+      return new File([await res.arrayBuffer()], info.name || fallbackName, { type });
+    } catch (directErr) {
+      if (!hasRuntimeProxy()) throw directErr;
+      const res = await chrome.runtime.sendMessage({ type: "REX_BRIDGE_GET_FILE", path });
+      if (!res || !res.ok || !res.base64) {
+        throw new Error(`Could not read '${name}' from Blender (HTTP ${(res && res.status) || 0}).`);
+      }
+      return new File([base64ToUint8Array(res.base64)], info.name || fallbackName, { type });
+    }
   }
 
   const imageFile = (job) => getFile(job, "image", "reference.png", "image/png");
@@ -56,10 +139,21 @@
     if (!res.ok) throw new Error(`Model download failed (HTTP ${res.status}).`);
     const data = await res.arrayBuffer();
     const filename = decodeURIComponent(detail.model_url.split("?")[0].split("/").pop() || "tripo_result.glb");
-    const up = await bridge(`/jobs/${job.id}/result?filename=${encodeURIComponent(filename)}`, {
-      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: data,
-    });
-    if (!up.ok) throw new Error(`Blender rejected the result (HTTP ${up.status}).`);
+    const path = `/jobs/${job.id}/result?filename=${encodeURIComponent(filename)}`;
+    try {
+      const up = await bridge(path, {
+        method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: data,
+      });
+      if (!up.ok) throw new Error(`Blender rejected the result (HTTP ${up.status}).`);
+    } catch (directErr) {
+      if (!hasRuntimeProxy()) throw directErr;
+      const up = await chrome.runtime.sendMessage({
+        type: "REX_BRIDGE_POST_FILE",
+        path,
+        base64: bufferToBase64(data),
+      });
+      if (!up || !up.ok) throw new Error(`Blender rejected the result (HTTP ${(up && up.status) || 0}).`);
+    }
   }
 
   /** Studio refetches the project after an operation; if that refresh never shows up, reopen the project
@@ -151,12 +245,33 @@
     return location.pathname === GENERATE_PATH && !dirty;
   }
 
+  async function sendHeartbeat() {
+    const loggedIn = T.loggedIn();
+    await bridgeJson("/bridge/runner", {
+      logged_in: loggedIn,
+      credits: T.credits(),
+      runner_id: RUNNER_ID,
+    });
+    bridgeErrorLogged = false;
+    return loggedIn;
+  }
+
+  if (hasRuntimeProxy() && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (msg && msg.type === "REX_TRIPO_PING") {
+        sendHeartbeat().catch(() => {});
+        sendResponse({ ok: true });
+        return false;
+      }
+      return false;
+    });
+  }
+
   async function pump() {
     if (running) return;
     running = true;
     try {
-      const loggedIn = T.loggedIn();
-      await bridgeJson("/bridge/runner", { logged_in: loggedIn, credits: T.credits() });
+      const loggedIn = await sendHeartbeat();
       if (!loggedIn) return;
 
       const finishing = sessionStorage.getItem(FINISH_KEY);
@@ -174,8 +289,7 @@
         sessionStorage.removeItem(RESUME_KEY);
         job = JSON.parse(saved);
       } else {
-        const res = await bridge("/jobs/next");
-        if (res.status === 200) job = await res.json();
+        job = await bridgeNext();
         if (job && !isFreshGenerate()) {
           sessionStorage.setItem(RESUME_KEY, JSON.stringify(job));
           location.assign(GENERATE_PATH);
@@ -184,7 +298,10 @@
       }
       if (job) await runJob(job);
     } catch (e) {
-      // Blender not running / unreachable: stay quiet and retry on the next tick.
+      if (!bridgeErrorLogged) {
+        bridgeErrorLogged = true;
+        console.warn("[RexTools3 Tripo] Bridge unreachable:", e && e.message ? e.message : e);
+      }
     } finally {
       running = false;
     }
@@ -193,7 +310,11 @@
   (async function loop() {
     await T.sleep(2000);
     for (;;) {
-      await pump();
+      if (running) {
+        sendHeartbeat().catch(() => {});
+      } else {
+        await pump();
+      }
       await T.sleep(1500);
     }
   })();

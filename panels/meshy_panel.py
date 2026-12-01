@@ -141,6 +141,8 @@ class RexTools3MeshyPanel(Panel):
             if tripo_bridge.runner_ready():
                 credits = tripo_bridge.STATE["credits"]
                 row_hdr.label(text=f"Credits: {credits}" if credits >= 0 else "Connected")
+            elif tripo_bridge.runner_connected():
+                row_hdr.label(text="Log in on Tripo tab", icon='ERROR')
             else:
                 row_hdr.label(text="Open Tripo tab & log in", icon='ERROR')
             row_hdr.operator("rextools3.meshy_check_balance", text="", icon='FILE_REFRESH')

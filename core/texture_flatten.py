@@ -2,6 +2,9 @@ import contextlib
 import os
 
 import bpy
+import numpy as np
+
+from . import fast_png, texture_flatten_math
 
 
 def principled(material):
@@ -137,8 +140,29 @@ def _route(tree, shader, channel, emission):
     tree.links.new(emission.outputs[0], output.inputs['Surface'])
 
 
+def _map_path(directory, stem, channel):
+    suffix = {'Base Color': 'color', 'Emission': 'emission'}.get(channel, channel.lower())
+    return os.path.join(directory, f"{stem}_{suffix}.{'exr' if channel == 'Emission' else 'png'}")
+
+
+def _math_maps(shader, maps, uv_name, directory, stem, settings):
+    """The maps Math Mode can work out without baking, as {channel: result}."""
+    results = {}
+    cache = {}
+    for channel in maps:
+        try:
+            size = resolution(shader, channel, settings.texture_flatten_resolution)
+            path = _map_path(directory, stem, channel)
+            texture_flatten_math.flatten(shader, channel, size, uv_name, path, cache)
+            results[channel] = (channel, path, size)
+        except texture_flatten_math.Unsupported as reason:
+            print(f"[RexTools3] Baking {stem} {channel}: {reason}")
+    return results
+
+
 def bake_material(context, objects, material, directory, stem, settings):
     """Bake the material's maps from one object, or one set of maps from all the objects sharing it.
+    With Math Mode on, only the maps it can't work out are baked.
 
     Several objects are baked with a 1 px margin, as a wider one could spill over a neighbour's texels; the caller pads the
     maps from all their UVs instead.
@@ -156,11 +180,16 @@ def bake_material(context, objects, material, directory, stem, settings):
         uv_names.add(str(uv.name))
     # An empty name bakes each object's own render UV map.
     uv_name = uv_names.pop() if len(uv_names) == 1 else ''
+    done = {}
+    if getattr(settings, 'texture_flatten_math', False):
+        done = _math_maps(shader, maps, uv_name, directory, stem, settings)
+        if len(done) == len(maps):
+            return [done[channel] for channel in maps]
     slots = [(obj, index, slot.link, slot.material)
              for obj in objects for index, slot in enumerate(obj.material_slots)]
     temporary = []
     images = []
-    results = []
+    results = list(done.values())
     try:
         copied = material.copy()
         temporary.append(copied)
@@ -185,6 +214,8 @@ def bake_material(context, objects, material, directory, stem, settings):
             slot.material = copied if original == material else unused
         with bake_state(context, objects, settings.texture_flatten_samples):
             for channel in maps:
+                if channel in done:
+                    continue
                 hdr = channel == 'Emission'
                 size = resolution(shader, channel, settings.texture_flatten_resolution)
                 image = bpy.data.images.new('RexportFlattenTarget', width=size[0], height=size[1],
@@ -202,10 +233,21 @@ def bake_material(context, objects, material, directory, stem, settings):
                                             target='IMAGE_TEXTURES', save_mode='INTERNAL', uv_layer=uv_name)
                 if 'FINISHED' not in status:
                     raise RuntimeError(f"Bake cancelled for {material.name}: {channel}")
-                suffix = {'Base Color': 'color', 'Emission': 'emission'}.get(channel, channel.lower())
-                path = os.path.join(directory, f"{stem}_{suffix}.{'exr' if hdr else 'png'}")
-                image.file_format = 'OPEN_EXR' if hdr else 'PNG'
-                image.save(filepath=path, save_copy=True)
+                path = _map_path(directory, stem, channel)
+                if hdr:
+                    image.file_format = 'OPEN_EXR'
+                    image.save(filepath=path, save_copy=True)
+                else:
+                    pixels = np.empty(size[0] * size[1] * image.channels, np.float32)
+                    image.pixels.foreach_get(pixels)
+                    fast_png.write_png_float(
+                        path,
+                        pixels.reshape(size[1], size[0], image.channels),
+                        size,
+                        linear_to_srgb=False,
+                        srgb_chunk=(channel == 'Base Color'),
+                        bottom_up=True,
+                    )
                 results.append((channel, path, size))
                 target.image = None
                 images.remove(image)

@@ -1595,6 +1595,12 @@ class RexExportSettings(PropertyGroup):
                     "keep the editable materials unchanged",
         default=False
     )
+    texture_flatten_math: BoolProperty(
+        name="Math Mode",
+        description="Work out maps from image textures, colors and mix/math nodes directly, which is faster than "
+                    "baking; other maps are still baked",
+        default=True
+    )
     texture_flatten_resolution: EnumProperty(
         name="Resolution",
         description="Resolution of flattened maps; Source uses the largest contributing image per input, "

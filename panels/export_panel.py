@@ -115,6 +115,7 @@ class REXTOOLS3_PT_ExportManager(Panel):
         col.prop(settings, "texture_max_size")
         col.prop(settings, "texture_flatten")
         if settings.texture_flatten:
+            col.prop(settings, "texture_flatten_math")
             row = col.row(align=True)
             row.prop(settings, "texture_flatten_resolution")
             row.prop(settings, "texture_flatten_samples")

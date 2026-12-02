@@ -347,6 +347,17 @@ def write_image(path, pixels, spec, pixel_type, quality=None):
     import OpenImageIO as oiio
 
     H, W, C = pixels.shape
+    if (os.path.splitext(path)[1].lower() == ".png"
+            and pixel_type == oiio.UINT8
+            and pixels.dtype == np.uint8
+            and C in (1, 3)
+            and spec.getattribute("oiio:Gamma") is None):
+        cs = str(spec.getattribute("oiio:ColorSpace") or "").lower()
+        if not cs or "srgb" in cs or cs in ("linear", "lin_rec709", "lin_srgb", "data", "raw", "none"):
+            from . import fast_png
+            fast_png.write_png_u8(path, pixels, srgb_chunk=("srgb" in cs))
+            return
+
     out = oiio.ImageBuf(oiio.ImageSpec(W, H, C, pixel_type))
     out.set_pixels(oiio.ROI(), np.ascontiguousarray(pixels))
     for key in ("oiio:ColorSpace", "oiio:Gamma", "compression"):

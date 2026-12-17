@@ -88,7 +88,7 @@ def _upstream_image(node, seen):
     if node is None or node in seen:
         return None
     seen.add(node)
-    if node.name.startswith("ViewEdit_"):
+    if node.name.startswith(("ViewEdit_", "AITex_")):
         # View Edit's own preview / layer mix: the original colour comes in on its A input
         if node.type == 'MIX':
             a = node.inputs[6]

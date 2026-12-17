@@ -8,6 +8,7 @@ import os
 import re
 import json
 import base64
+import uuid
 import urllib.request
 import urllib.error
 
@@ -15,6 +16,7 @@ BASE_URL = os.environ.get("THUNDERCLOUD_URL", "https://thundercloud.tg.studio/v1
 
 DEFAULT_CHAT_MODEL = "gpt-6.1-sol"
 DEFAULT_IMAGE_MODEL = "gpt-image-2"
+
 
 
 class TCError(Exception):
@@ -102,9 +104,53 @@ def edit_image(prompt: str, image_png: bytes, mask_png: bytes = None, references
         "model": chat_model,
         "input": [{"role": "user", "content": content}],
         "tools": [tool],
-        "tool_choice": {"type": "image_generation"},
+        # Without a mask the router refuses a forced hosted tool ("cannot be forced on this Codex Responses-Lite
+        # route"); "auto" still calls it, since the prompt asks for an image.
+        "tool_choice": {"type": "image_generation"} if mask_png else "auto",
     })
     for item in resp.get("output", []):
         if item.get("type") == "image_generation_call" and item.get("result"):
             return base64.b64decode(item["result"])
     raise TCError(f"No image returned. Model said: {_output_text(resp)[:300]}")
+
+
+def _multipart(fields, files):
+    boundary = uuid.uuid4().hex
+    crlf = b"\r\n"
+    parts = []
+    for name, value in fields.items():
+        parts.append(f'--{boundary}'.encode() + crlf +
+                     f'Content-Disposition: form-data; name="{name}"'.encode() + crlf + crlf +
+                     str(value).encode() + crlf)
+    for name, data in files:
+        parts.append(f'--{boundary}'.encode() + crlf +
+                     f'Content-Disposition: form-data; name="{name}"; filename="image.png"'.encode() + crlf +
+                     b"Content-Type: image/png" + crlf + crlf + data + crlf)
+    parts.append(f"--{boundary}--".encode() + crlf)
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+
+def generate_edit(prompt: str, image_png: bytes, references=(), image_model: str = DEFAULT_IMAGE_MODEL,
+                  quality: str = "medium", size: str = "1024x1024") -> bytes:
+    """Edit / restyle image_png with the Images API (/images/edits): no chat model needed. The first image is the
+    one to edit, references follow it. Returns PNG bytes. Pure Python, safe on a worker thread."""
+    key = load_key()
+    if not key:
+        raise TCError("No Thundercloud key. Run the Thundercloud Codex setup or set THUNDERCLOUD_KEY.", 401)
+    files = [("image[]", image_png)] + [("image[]", r) for r in references if r]
+    body, ctype = _multipart({"model": image_model, "prompt": prompt, "quality": quality, "size": size}, files)
+    req = urllib.request.Request(f"{BASE_URL}/images/edits", data=body,
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": ctype})
+    try:
+        with urllib.request.urlopen(req, timeout=900) as r:
+            resp = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise TCError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:500]}", e.code) from None
+    except urllib.error.URLError as e:
+        raise TCError(f"Cannot reach Thundercloud: {e.reason}") from None
+    except (TimeoutError, OSError) as e:
+        raise TCError(f"Thundercloud request failed: {e}") from None
+    for item in resp.get("data", []):
+        if item.get("b64_json"):
+            return base64.b64decode(item["b64_json"])
+    raise TCError("No image returned")

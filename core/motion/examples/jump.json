@@ -1,0 +1,11 @@
+{"rig": "humanoid", "fps": 30, "style": "toon",
+ "beats": [
+  {"pose": "@start", "f": 0},
+  {"pose": "crouch", "f": 8, "role": "anticipation"},
+  {"pose": "extend", "f": 12, "role": "action", "move": [0, 0.15]},
+  {"pose": "tuck", "f": 19, "role": "air"},
+  {"pose": "land", "f": 27, "role": "action", "move": [0, 0.9]},
+  {"pose": "absorb", "f": 31, "role": "action", "move": [0, 0.95]},
+  {"pose": "stand", "f": 44, "role": "settle", "move": [0, 0.95]}
+ ],
+ "physics": {"gravity_scale": 1.6}}

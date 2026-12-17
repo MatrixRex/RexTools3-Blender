@@ -1,0 +1,12 @@
+{"rig": "humanoid", "fps": 30, "style": "toon",
+ "beats": [
+  {"pose": "@start", "f": 0},
+  {"pose": "idle", "f": 10},
+  {"pose": "wave_r_up", "f": 20, "role": "action", "ease": "slow_in", "add": {"head": {"turn": -8}}},
+  {"pose": "wave_r_in", "f": 27},
+  {"pose": "wave_r_out", "f": 34},
+  {"pose": "wave_r_in", "f": 41},
+  {"pose": "wave_r_up", "f": 48},
+  {"pose": "idle", "f": 62, "role": "settle"}
+ ],
+ "secondary": {"arms": {"stiffness": 0.55, "damp": 0.35}}}

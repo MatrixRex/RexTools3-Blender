@@ -1,0 +1,9 @@
+{"rig": "humanoid", "fps": 30, "style": "snappy",
+ "beats": [
+  {"pose": "@start", "f": 0},
+  {"pose": "fight_stance", "f": 8},
+  {"pose": "punch_r_wind", "f": 14, "role": "anticipation", "hold": 2},
+  {"pose": "punch_r", "f": 19, "role": "action", "hold": 3},
+  {"pose": "fight_stance", "f": 34, "role": "settle"}
+ ],
+ "secondary": {"arms": {"stiffness": 0.7, "damp": 0.4}}}

@@ -29,7 +29,7 @@ def _drop_constraint(obj, bone, name):
     pb.constraints.remove(con)
 
 
-def _drop_keys(obj, names, props):
+def drop_keys(obj, names, props):
     """Delete f-curves for removed bones and blend properties from every action of this object."""
     slot_id = 'OB' + obj.name
     prefixes = tuple(f'pose.bones["{n}"]' for n in names) + tuple('["' + p + '"]' for p in props)
@@ -63,12 +63,13 @@ def remove_rig(context, obj):
     # Constraints first: drivers must go before their constraints.
     for limb in limbs.values():
         _drop_constraint(obj, limb['bones'][1], limb.get('ik_constraint'))
+        _drop_constraint(obj, limb['bones'][1], limb.get('bend_constraint'))
         _drop_constraint(obj, limb['bones'][2], limb.get('rotation_constraint'))
         for chain in limb.get('fingers', {}).get('chains', []):
             for name in chain['bones']:
                 _drop_constraint(obj, name, chain.get('constraint', CONSTRAINT))
     props = [blend_key(k) for k in limbs]
-    keys = _drop_keys(obj, controls, props)
+    keys = drop_keys(obj, controls, props)
     for prop in props:
         if prop in obj:
             del obj[prop]

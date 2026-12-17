@@ -24,6 +24,7 @@ from .humanoid_map import (BODY, LIMBS, TAG, DEFORM, CONTROLS, HELPERS, blend_ke
 from . import humanoid_pose as pose
 from . import humanoid_fingers as hands
 from . import humanoid_orient as orient
+from . import humanoid_bend as bend
 from . import humanoid_sizes as sizes
 from .humanoid_shapes import make_widgets, decorate, remove_widgets
 from .humanoid_shape_data import SHAPES
@@ -116,6 +117,7 @@ def build_rig(context, obj, mapping=None, fingers=None, align=True, control_size
             plans[key] = hands.plan(obj, mapping, key, hands.resolve(obj, mapping, key, fingers[key])[0])
     frames = {key: orient.limb_frame(obj, mapping, key, plans[key]['chains'] if key in plans else None)
               for key in check['limbs']} if align else {}
+    straight = {key: bend.plan(obj, mapping, key, [mapping[r] for r in LIMBS[key]]) for key in check['limbs']}
     old_mode = obj.mode
     originals = list(obj.data.bones.keys())
     bases = {pb.name: pb.matrix_basis.copy() for pb in obj.pose.bones}
@@ -138,7 +140,8 @@ def build_rig(context, obj, mapping=None, fingers=None, align=True, control_size
             distance = upper.length + lower.length
             rest = {n: obj.data.bones[n].matrix_local.copy() for n in names}
             # Bend-plane fallback lies on the upper bone's local X axis for straight limbs.
-            fallback = (1.0, 0.0, 0.0)
+            # Nearly straight limbs get an anatomical direction instead (humanoid_bend).
+            fallback = straight[key]['fallback'] if straight[key] else (1.0, 0.0, 0.0)
             target_name, pole_name = control_names(key)
             target = obj.data.edit_bones.new(target_name)
             created.append(target.name)
@@ -153,7 +156,8 @@ def build_rig(context, obj, mapping=None, fingers=None, align=True, control_size
             target.use_deform = False
             pole = obj.data.edit_bones.new(pole_name)
             created.append(pole.name)
-            pole.head = pose.pole_position(rest, names, distance, fallback)
+            pole.head = pose.pole_position(rest, names, distance, fallback,
+                                           distance * pose.STRAIGHT_BULGE if straight[key] else 0.0)
             pole.tail = pole.head + (upper.tail - upper.head).normalized() * distance * 0.12
             pole.use_deform = False
             helper = None
@@ -169,6 +173,8 @@ def build_rig(context, obj, mapping=None, fingers=None, align=True, control_size
                 created.append(hands.create_control(obj, mapping['hand_' + key[-1]], plans[key]))
             data['limbs'][key] = {'bones': names, 'target': target.name, 'pole': pole.name,
                                   'distance': distance, 'fallback': fallback}
+            if straight[key]:
+                data['limbs'][key]['bend'] = straight[key]['bend']
             if helper:
                 data['limbs'][key].update(helper=helper.name, offset=orient.offset(rest[names[2]], frames[key]))
         bpy.ops.object.mode_set(mode='POSE')
@@ -229,6 +235,8 @@ def build_rig(context, obj, mapping=None, fingers=None, align=True, control_size
             if 'helper' in limb:
                 obj.data.bones[limb['helper']].hide = True
             lower = obj.pose.bones[limb['bones'][1]]
+            if 'bend' in limb:
+                constraints.append((lower, bend.add_constraint(obj, key, limb)))
             ik = lower.constraints.new('IK')
             constraints.append((lower, ik))
             ik.name = 'Rex IK ' + key
@@ -251,6 +259,9 @@ def build_rig(context, obj, mapping=None, fingers=None, align=True, control_size
         for pb in obj.pose.bones:
             if pb.name in bases:
                 pb.matrix_basis = Matrix.Identity(4)
+        for limb in data['limbs'].values():
+            if 'bend' in limb:
+                obj.pose.bones[limb['bones'][1]].matrix_basis = bend.bent_basis(limb)
         pose.update(context, obj)
         rest_pose = pose.capture(obj, originals)
         for key, limb in data['limbs'].items():

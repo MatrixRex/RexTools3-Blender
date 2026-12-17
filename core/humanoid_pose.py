@@ -5,6 +5,8 @@ from mathutils import Matrix, Vector
 
 from .humanoid_map import blend_key
 
+STRAIGHT_BULGE = 0.045      # share of the limb length: a joint out by less is a bend of under ~10 degrees
+
 
 def update(context, obj):
     obj.update_tag()
@@ -17,7 +19,9 @@ def capture(obj, names):
     return {name: obj.pose.bones[name].matrix.copy() for name in names}
 
 
-def pole_position(matrices, names, distance, fallback):
+def pole_position(matrices, names, distance, fallback, minimum=0.0):
+    """Pole point beyond the middle joint. A joint sticking out less than ``minimum`` counts as
+    straight and takes the ``fallback`` direction."""
     upper, lower, end = (matrices[n] for n in names)
     a, b, c = (m.translation for m in (upper, lower, end))
     axis = c - a
@@ -25,7 +29,7 @@ def pole_position(matrices, names, distance, fallback):
         axis = upper.col[1].to_3d()
     axis.normalize()
     direction = b - a - axis * (b - a).dot(axis)
-    if direction.length < max(distance * 1e-5, 1e-8):
+    if direction.length < max(minimum, distance * 1e-5, 1e-8):
         # Transport the calibrated rest direction with the upper bone, including its twist.
         direction = upper.to_3x3() @ Vector(fallback)
         direction -= axis * direction.dot(axis)
@@ -42,7 +46,8 @@ def match_ik(context, obj, limb, matrices):
     target.matrix = matrices[names[2]] @ offset
     update(context, obj)
     matrix = pole.matrix.copy()
-    matrix.translation = pole_position(matrices, names, limb['distance'], limb['fallback'])
+    minimum = limb['distance'] * STRAIGHT_BULGE if 'bend' in limb else 0.0
+    matrix.translation = pole_position(matrices, names, limb['distance'], limb['fallback'], minimum)
     pole.matrix = matrix
     update(context, obj)
 

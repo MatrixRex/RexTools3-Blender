@@ -1905,6 +1905,187 @@ class WalkCycleProperties(PropertyGroup):
     set_frame_range: BoolProperty(name="Set Frame Range", description="Set the scene range to one cycle", default=True)
 
 
+_APPLYING_IDLE_PRESET = False
+
+
+def _schedule_idle_rebuild(self, context):
+    if _APPLYING_IDLE_PRESET:
+        return
+    if self.auto_rebuild:
+        from .operators.idle_cycle_creator import schedule_auto_rebuild
+        schedule_auto_rebuild()
+
+
+def _on_idle_auto_rebuild_toggle(self, context):
+    if not self.auto_rebuild:
+        from .operators.idle_cycle_creator import cancel_auto_rebuild
+        cancel_auto_rebuild()
+
+
+def _apply_idle_preset(self, context):
+    """Copy the chosen idle preset's timing, motion, and layer values into the editable fields."""
+    global _APPLYING_IDLE_PRESET
+    from .core import idle_cycle
+    preset = idle_cycle.IDLE_PRESETS.get(self.preset)
+    if preset is None:
+        return
+    _APPLYING_IDLE_PRESET = True
+    try:
+        for key, val in preset.items():
+            setattr(self, key, val)
+    finally:
+        _APPLYING_IDLE_PRESET = False
+    if self.auto_rebuild:
+        from .operators.idle_cycle_creator import schedule_auto_rebuild
+        schedule_auto_rebuild()
+
+
+class IdleCycleProperties(PropertyGroup):
+    preset: EnumProperty(
+        name="Preset",
+        description="Load a starting idle style into the parameters below",
+        items=[
+            ('STYLIZED', "Stylized", "Expressive stylized game idle with prominent chest breathing and clean silhouette"),
+            ('SUBTLE', "Subtle", "Calm, realistic breathing and gentle glances"),
+            ('NATURAL', "Natural", "Balanced everyday standing idle"),
+            ('ALERT', "Alert", "Quicker, ready stance with snappier breathing and glances"),
+            ('CUSTOM', "Custom", "Edit all idle parameters by hand"),
+        ],
+        default='STYLIZED',
+        update=_apply_idle_preset,
+    )
+    auto_rebuild: BoolProperty(
+        name="Auto Rebuild",
+        description="Automatically rebuild the idle cycle shortly after changing a setting",
+        default=False,
+        update=_on_idle_auto_rebuild_toggle,
+    )
+    bone_hip: StringProperty(name="Hip", description="Pelvis / hips control: weight shift and slow turn", update=_schedule_idle_rebuild)
+    bone_chest: StringProperty(name="Chest", description="Chest or upper spine control: breathing", update=_schedule_idle_rebuild)
+    bone_head: StringProperty(name="Head", description="Head control: glances and a small nod on each breath", update=_schedule_idle_rebuild)
+    bone_arm_l: StringProperty(name="Arm L", description="Left hand IK control or upper arm", update=_schedule_idle_rebuild)
+    bone_arm_r: StringProperty(name="Arm R", description="Right hand IK control or upper arm", update=_schedule_idle_rebuild)
+    arm_mode: EnumProperty(
+        name="Arms",
+        items=[
+            ('IK', "IK", "Arm bones are hand IK controls: animate their location"),
+            ('FK', "FK", "Arm bones are upper arms: animate their rotation"),
+        ],
+        default='FK',
+        update=_schedule_idle_rebuild,
+    )
+    relax_arms: FloatProperty(
+        name="Relax Arms",
+        description="Lower T-pose / A-pose FK arms toward a natural resting stance by the sides "
+        "(0 keeps the rest/held pose, 1 lowers arms fully with a slight elbow bend)",
+        default=0.0,
+        min=0.0,
+        max=1.0,
+        subtype='FACTOR',
+        update=_schedule_idle_rebuild,
+    )
+    bone_tail: StringProperty(name="Tail Base", description="First tail bone. The longest chain below it is animated down to the tip", update=_schedule_idle_rebuild)
+    use_plant: BoolProperty(
+        name="Plant Feet", description="Keep the feet where they are posed while the hips move. IK feet stay on their "
+        "own; FK legs are bent every frame to hold the ankle", default=True, update=_schedule_idle_rebuild)
+    bone_leg_l: StringProperty(name="Leg L", description="Left foot IK control, or the left thigh for an FK leg", update=_schedule_idle_rebuild)
+    bone_leg_r: StringProperty(name="Leg R", description="Right foot IK control, or the right thigh for an FK leg", update=_schedule_idle_rebuild)
+
+    cycle_length: IntProperty(name="Loop Length", description="Frames for the whole loop. Every layer repeats a whole number "
+                              "of times inside it, so it loops seamlessly", default=96, min=12, update=_schedule_idle_rebuild)
+    start_frame: IntProperty(name="Start Frame", default=1, update=_schedule_idle_rebuild)
+    motion: FloatProperty(
+        name="Motion",
+        description="Overall motion strength: 0 is subtle and realistic, 0.5 is a stylized game idle, "
+        "1.0 is exaggerated so characters read clearly when small on screen",
+        default=0.5, min=0.0, max=1.0, subtype='FACTOR', update=_schedule_idle_rebuild)
+    overlap: FloatProperty(name="Overlap", description="How much later the chest, head, arms and tail settle after the hips. "
+                           "0 moves everything together", default=0.6, min=0.0, max=1.0, subtype='FACTOR', update=_schedule_idle_rebuild)
+
+    use_breath: BoolProperty(name="Breathing", description="Chest rises and falls with a matching knee bounce; the head and arms follow", default=True, update=_schedule_idle_rebuild)
+    breath_amount: FloatProperty(name="Amount", description="Chest pitch across the breath", default=0.1047, min=0.0,
+                                 max=0.6, subtype='ANGLE', update=_schedule_idle_rebuild)
+    bob_amount: FloatProperty(name="Bounce", description="Vertical hip dip and rise with each breath", default=0.045,
+                              min=0.0, max=0.25, unit='LENGTH', update=_schedule_idle_rebuild)
+    breath_count: IntProperty(name="Breaths", description="Breaths in one loop", default=2, min=1, max=12, update=_schedule_idle_rebuild)
+    use_shift: BoolProperty(name="Weight Shift", description="Hips move side to side and tilt as the weight changes legs",
+                            default=True, update=_schedule_idle_rebuild)
+    shift_amount: FloatProperty(name="Sway", description="Sideways hip travel", default=0.02, min=0.0, max=0.3, unit='LENGTH', update=_schedule_idle_rebuild)
+    shift_tilt: FloatProperty(name="Tilt", description="Hips rise on the loaded side", default=0.0349, min=0.0, max=0.5,
+                              subtype='ANGLE', update=_schedule_idle_rebuild)
+    shift_count: IntProperty(name="Shifts", description="Weight shifts in one loop", default=1, min=1, max=8, update=_schedule_idle_rebuild)
+    use_drift: BoolProperty(name="Body Drift", description="Slow, uneven turn of hips and chest", default=True, update=_schedule_idle_rebuild)
+    drift_amount: FloatProperty(name="Amount", description="Turn of the chest", default=0.0436, min=0.0, max=0.5,
+                                subtype='ANGLE', update=_schedule_idle_rebuild)
+    drift_count: IntProperty(name="Repeats", description="Drifts in one loop", default=1, min=1, max=8, update=_schedule_idle_rebuild)
+    use_head: BoolProperty(name="Head Look", description="The head glances around with subtle tilt", default=True, update=_schedule_idle_rebuild)
+    head_amount: FloatProperty(name="Amount", description="Size of the glances", default=0.1222, min=0.0, max=0.8,
+                               subtype='ANGLE', update=_schedule_idle_rebuild)
+    head_count: IntProperty(name="Glances", description="Glances in one loop", default=2, min=1, max=8, update=_schedule_idle_rebuild)
+    use_arms: BoolProperty(name="Arm Follow", description="Arms swing and trail the chest and weight shift", default=True, update=_schedule_idle_rebuild)
+    arm_angle: FloatProperty(name="Arm Angle", description="Upper arm, forearm and hand follow-through (FK)", default=0.1396, min=0.0,
+                             max=0.8, subtype='ANGLE', update=_schedule_idle_rebuild)
+    arm_reach: FloatProperty(name="Arm Reach", description="Hand flare and follow-through (IK)", default=0.04, min=0.0,
+                             max=0.3, unit='LENGTH', update=_schedule_idle_rebuild)
+    use_tail: BoolProperty(name="Tail", description="Animate a tail chain", default=False, update=_schedule_idle_rebuild)
+    tail_amount: FloatProperty(name="Amount", description="Side swing at the tip", default=0.3491, min=0.0, max=1.5,
+                               subtype='ANGLE', update=_schedule_idle_rebuild)
+    use_weapon: BoolProperty(
+        name="Weapon",
+        description="Hold a weapon in the idle pose, syncing hands for two-handed weapons",
+        default=False,
+        update=_schedule_idle_rebuild,
+    )
+    weapon_mode: EnumProperty(
+        name="Grip",
+        items=[
+            ('ONE_HAND_R', "Right Hand", "Right hand holds the weapon; left arm moves freely"),
+            ('ONE_HAND_L', "Left Hand", "Left hand holds the weapon; right arm moves freely"),
+            ('TWO_HAND_R', "Two-Handed (Right Main)", "Right hand leads the weapon and left hand stays synced to it"),
+            ('TWO_HAND_L', "Two-Handed (Left Main)", "Left hand leads the weapon and right hand stays synced to it"),
+            ('WEAPON_BONE', "Both on Weapon Bone", "Both hands are parented to the weapon bone; animate the weapon bone directly"),
+        ],
+        default='TWO_HAND_R',
+        update=_schedule_idle_rebuild,
+    )
+    bone_weapon: StringProperty(
+        name="Weapon Bone",
+        description="Optional weapon bone (required for 'Both on Weapon Bone'; adds subtle sway when parented to a hand)",
+        update=_schedule_idle_rebuild,
+    )
+    weapon_hold: FloatProperty(
+        name="Arm Motion",
+        description="Share of arm idle motion kept on the weapon-holding arm (0 = steady with chest, 1 = full motion)",
+        default=0.35,
+        min=0.0,
+        max=1.0,
+        subtype='FACTOR',
+        update=_schedule_idle_rebuild,
+    )
+    weapon_sway: FloatProperty(
+        name="Weapon Sway",
+        description="Subtle breathing lift and side sway on the weapon bone",
+        default=0.0524,
+        min=0.0,
+        max=0.5,
+        subtype='ANGLE',
+        update=_schedule_idle_rebuild,
+    )
+
+    use_base_pose: BoolProperty(
+        name="Hold Pose", description="Add the idle on top of the pose the assigned bones are in, instead of replacing "
+        "it. Pose the character how it should stand, then Create", default=True, update=_schedule_idle_rebuild)
+    rotation_only: BoolProperty(
+        name="Force Rotation Only",
+        description="Key rotation only on spine and head (keeps hip translation for bounce and weight shift; "
+        "Unity Humanoid compatible). Turn off to allow subtle stylized chest lift on breath",
+        default=True,
+        update=_schedule_idle_rebuild,
+    )
+    replace_keys: BoolProperty(name="Replace Keys", description="Remove existing keys on the assigned bones first", default=True, update=_schedule_idle_rebuild)
+    set_frame_range: BoolProperty(name="Set Frame Range", description="Set the scene range to one loop", default=True, update=_schedule_idle_rebuild)
+
+
 class EngineVertexStatsProperties(PropertyGroup):
     blender_verts: IntProperty(default=0)
     engine_verts: IntProperty(default=0)
@@ -2153,6 +2334,7 @@ def register_properties():
     bpy.types.Scene.rex_engine_vertex_stats = PointerProperty(type=EngineVertexStatsProperties)
     bpy.types.Scene.rextools3_keyframe_offset_props = PointerProperty(type=Rextools3KeyframeOffsetProperties)
     bpy.types.Scene.rextools3_walk_cycle_props = PointerProperty(type=WalkCycleProperties)
+    bpy.types.Scene.rextools3_idle_cycle_props = PointerProperty(type=IdleCycleProperties)
 
 
 def unregister_properties():
@@ -2191,3 +2373,4 @@ def unregister_properties():
     del bpy.types.Scene.rex_engine_vertex_stats
     del bpy.types.Scene.rextools3_keyframe_offset_props
     del bpy.types.Scene.rextools3_walk_cycle_props
+    del bpy.types.Scene.rextools3_idle_cycle_props

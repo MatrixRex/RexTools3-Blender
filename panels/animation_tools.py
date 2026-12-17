@@ -51,9 +51,13 @@ class REXTOOLS3_PT_AnimationTools(Panel):
 
 
 def _draw_walk_cycle(layout, context):
+    header, body = layout.panel("rextools3_walk_cycle", default_closed=False)
+    header.label(text="Walk Cycle Creator", icon='ARMATURE_DATA')
+    if body is None:
+        return
     props = context.scene.rextools3_walk_cycle_props
     quad = props.walk_mode == 'QUADRUPEDAL'
-    col = draw_section(layout, "Walk Cycle Creator", icon='ARMATURE_DATA')
+    col = body.column(align=True)
 
     row = col.row(align=True)
     row.prop(props, "walk_mode", expand=True)

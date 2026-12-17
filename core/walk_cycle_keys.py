@@ -206,11 +206,11 @@ def _frames_for(times, start, length):
     return frames, picked
 
 
-def key_role(rig, role, start, length):
+def key_role(rig, role, start, length, times=None):
     """Write all keys for one role. Returns the number of channels keyed."""
     rb = rig.bones[role]
     pb = rb.pbone
-    frames, picked = _frames_for(wc.key_times(rig.s, role), start, length)
+    frames, picked = _frames_for(times if times is not None else wc.key_times(rig.s, role), start, length)
     samples = [rig.local(role, t) for t, _ in picked]
     linear = [lin for _, lin in picked]
     keyed = 0
@@ -395,9 +395,14 @@ def capture_role_bases(obj, names, frame):
         stored_rot, stored_loc = pb.get(BASE_POSE_PROP), pb.get(BASE_LOC_PROP)
         rot, loc = cur_rot, cur_loc
         if stored_rot is None and stored_loc is None and _has_walk_keys(obj, pb):
-            # Keys from an earlier walk: the pose at this frame isn't a base. (Your own keyed
-            # starting pose is, so it has no cycle modifiers and is kept.)
-            rot, loc = Quaternion(), Vector()
+            # Keys from an earlier cycle: only ignore the evaluated pose on bones the user
+            # did not pose away from the keyed curve at this frame.
+            keyed_rot = _keyed_quaternion(obj, pb, frame)
+            if keyed_rot is not None and cur_rot.rotation_difference(keyed_rot).angle < 1e-3:
+                rot = Quaternion()
+            keyed_loc = _keyed_location(obj, pb, frame)
+            if keyed_loc is not None and (cur_loc - keyed_loc).length < 1e-4:
+                loc = Vector()
         if stored_rot is not None:
             keyed = _keyed_quaternion(obj, pb, frame)
             if keyed is not None:
@@ -437,10 +442,11 @@ def clear_base_poses(obj, names):
         set_pose_rotation(pb, Quaternion())
 
 
-def key_chain(obj, names, rotation_at, delay, start, length, bases=None):
+def key_chain(obj, names, rotation_at, delay, start, length, bases=None, times=None):
     """Key FK rotations on a chain, on top of ``bases`` (name: local quaternion) when given.
 
     ``rotation_at(i, n, t)`` gives the armature-axis rotation of segment ``i`` of ``n``.
+    ``times`` replaces the default key times (``[(t, linear)]``).
     """
     from . import walk_cycle_appendages as wca
     n = len(names)
@@ -450,7 +456,8 @@ def key_chain(obj, names, rotation_at, delay, start, length, bases=None):
         base = (bases or {}).get(name, Quaternion())
         frame = pb.bone.matrix_local.to_3x3().normalized().to_quaternion()
         frame_inv = frame.inverted()
-        frames, picked = _frames_for(wca.chain_key_times(delay, i, n), start, length)
+        frames, picked = _frames_for(times if times is not None else wca.chain_key_times(delay, i, n),
+                                     start, length)
         deltas = [frame_inv @ rotation_at(i, n, t) @ frame for t, _ in picked]
         if not any(abs(q.angle) > _EPS for q in deltas):
             set_pose_rotation(pb, base)

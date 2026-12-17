@@ -6,6 +6,7 @@ from ..core import walk_cycle_keys as wck
 from ..core import walk_cycle_rig as wcr
 from ..core import walk_cycle_appendages as wca
 from ..core import walk_cycle_speed as wcs
+from ..core import weapon_hold as wh
 
 ROLE_PROPS = {
     'leg_l': "bone_leg_l",
@@ -184,14 +185,13 @@ class REXTOOLS3_OT_walk_cycle_creator(bpy.types.Operator):
         return {'FINISHED'}
 
     def _carried_arms(self, obj, props):
-        """Arm roles whose bone is attached to the weapon bone by a Child Of constraint."""
+        """Arm roles whose bone is locked to the weapon bone (Child Of, or a weapon hold grip)."""
         if not props.use_weapon or props.walk_mode != 'BIPEDAL' or obj.pose.bones.get(props.bone_weapon) is None:
             return []
         out = []
         for role, attr in (('arm_l', 'bone_arm_l'), ('arm_r', 'bone_arm_r')):
             pb = obj.pose.bones.get(getattr(props, attr))
-            if pb is not None and any(c.type == 'CHILD_OF' and c.subtarget == props.bone_weapon and not c.mute
-                                      for c in pb.constraints):
+            if pb is not None and wh.attached_to(obj, pb, props.bone_weapon):
                 out.append(role)
         return out
 
@@ -227,7 +227,8 @@ class REXTOOLS3_OT_walk_cycle_creator(bpy.types.Operator):
                 if base not in missing:
                     missing.append(base)
                 continue
-            names = [b.name for b in wck.deepest_chain(bone) if b.name not in role_bones]
+            skip = set(role_bones) | wh.helper_bones(obj)
+            names = [b.name for b in wck.deepest_chain(bone) if b.name not in skip]
             if names:
                 chains.append((names, rotation_at, delay))
         return chains

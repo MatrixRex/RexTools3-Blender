@@ -45,7 +45,7 @@ def detect_mapping(obj):
     }
     parts = {'shoulder': ('shoulder', 'clavicle'), 'upper_arm': ('upperarm', 'arm'),
              'forearm': ('forearm', 'lowerarm'), 'hand': ('hand',),
-             'thigh': ('thigh', 'upleg'), 'shin': ('shin', 'calf', 'leg'), 'foot': ('foot',)}
+             'thigh': ('thigh', 'upleg', 'upperleg'), 'shin': ('shin', 'calf', 'leg', 'lowerleg'), 'foot': ('foot',)}
     for side, word in (('l', 'left'), ('r', 'right')):
         for part, names in parts.items():
             aliases[part + '_' + side] = tuple(

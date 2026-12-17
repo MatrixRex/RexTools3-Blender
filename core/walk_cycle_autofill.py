@@ -7,6 +7,7 @@ import json
 import re
 
 from . import humanoid_map
+from . import weapon_hold as wh
 
 WEAPON_WORDS = ('weapon', 'sword', 'blade', 'gun', 'rifle', 'pistol', 'staff', 'spear', 'axe', 'bow', 'shield')
 
@@ -56,16 +57,19 @@ def _held_by(obj, bone_name, hands):
 
 
 def _attached_arms(obj, weapon, arm_bones):
-    """Sides whose hand control is attached to the weapon with a Child Of constraint."""
+    """Sides whose hand control is attached to the weapon (Child Of, or a weapon hold grip)."""
     held = []
     for side, name in arm_bones.items():
         pb = obj.pose.bones.get(name) if name else None
-        if pb is not None and any(c.type == 'CHILD_OF' and c.subtarget == weapon for c in pb.constraints):
+        if pb is not None and wh.attached_to(obj, pb, weapon):
             held.append(side)
     return held
 
 
 def _weapon(obj, taken, hands, arm_bones):
+    control, hand = wh.animated_weapon(obj)
+    if control:
+        return control, hand
     for bone in obj.data.bones:
         if bone.name in taken or not any(w in _normal(bone.name) for w in WEAPON_WORDS):
             continue

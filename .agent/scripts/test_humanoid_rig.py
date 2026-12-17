@@ -184,8 +184,11 @@ def run():
     straight_data = rig.info(second)
     straight_pose = pose.capture(second, ['a','b','c'])
     rig.snap(bpy.context, second, 'IK')
+    # A straight limb gets a starting bend for IK; the solver then straightens it again to within
+    # about 0.12% of the limb length (2.4 mm on this 2 m leg).
+    assert 'bend' in straight_data['limbs']['leg_l']
     for name, expected in straight_pose.items():
-        assert (second.pose.bones[name].matrix.translation - expected.translation).length < .002
+        assert (second.pose.bones[name].matrix.translation - expected.translation).length < .003
     rig.snap(bpy.context, second, 'FK')
     # Bone visibility is restored by frame handlers after animated property changes.
     for f, blend in ((1, 0.0), (2, 1.0), (3, .5)):

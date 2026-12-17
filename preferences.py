@@ -19,7 +19,6 @@ PANEL_CATEGORY_MAPPINGS = [
     ("weight_tools", "REXTOOLS3_PT_weight_tools", "category_weight_tools"),
     ("node_helper_panel", "REXTOOLS3_PT_NodeHelper", "category_node_helper"),
     ("node_helper_panel", "REXTOOLS3_PT_NodeLayout", "category_node_helper"),
-    ("export_panel", "REXTOOLS3_PT_ExportManager", "category_rexport"),
     ("texture_oven_panel", "REXTOOLS3_PT_TextureOvenPanel", "category_texture_oven"),
     ("engine_vertex_stats", "REXTOOLS3_PT_engine_vertex_stats", "category_engine_vertex_stats"),
     ("marmoset_bridge_panel", "RexTools3MarmosetBridgePanel", "category_marmoset_bridge"),
@@ -34,7 +33,7 @@ def update_category_realtime(self, context):
         try:
             module = importlib.import_module(f".panels.{module_name}", __package__)
             cls = getattr(module, class_name)
-            default_val = "RExport" if pref_attr == "category_rexport" else ("Texture Oven" if pref_attr == "category_texture_oven" else "RexTools3")
+            default_val = "Texture Oven" if pref_attr == "category_texture_oven" else "RexTools3"
             new_cat = getattr(self, pref_attr, default_val)
             if not new_cat:
                 new_cat = default_val
@@ -60,7 +59,7 @@ def pre_apply_panel_categories():
         addon_name = __package__ or "RexTools3"
         prefs = bpy.context.preferences.addons[addon_name].preferences
         for module_name, class_name, pref_attr in PANEL_CATEGORY_MAPPINGS:
-            default_val = "RExport" if pref_attr == "category_rexport" else ("Texture Oven" if pref_attr == "category_texture_oven" else "RexTools3")
+            default_val = "Texture Oven" if pref_attr == "category_texture_oven" else "RexTools3"
             custom_cat = getattr(prefs, pref_attr, default_val)
             if not custom_cat:
                 custom_cat = default_val
@@ -237,12 +236,6 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
     enable_edit_tools: BoolProperty(
         name="Edit Tools",
         description="Enable/Disable the Edit Tools panel",
-        default=True,
-        update=update_panel_redraw,
-    )
-    enable_rexport: BoolProperty(
-        name="RExport",
-        description="Enable/Disable RExport and its sub-components",
         default=True,
         update=update_panel_redraw,
     )
@@ -526,12 +519,6 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
         name="Node Helper Category",
         description="Sidebar tab category for the Shader Editor Node Helper panels",
         default="RexTools3",
-        update=update_category_realtime,
-    )
-    category_rexport: StringProperty(
-        name="RExport Category",
-        description="Sidebar tab category for the RExport panel",
-        default="RExport",
         update=update_category_realtime,
     )
     category_texture_oven: StringProperty(
@@ -884,16 +871,6 @@ class RexTools3Preferences(bpy.types.AddonPreferences):
                 ("enable_tool_weight_init_weight", "Init Weight Paint"),
                 ("enable_tool_weight_xray_brush", "X-Ray Brush Toggle")
             ], category_prop="category_weight_tools")
-            
-            # --- Group 2: RExport Panel & Tools ---
-            col.separator()
-            box_rexport = col.box()
-            box_rexport.label(text="RExport Panel & Tools", icon='EXPORT')
-            col_rexport = box_rexport.column()
-            
-            draw_panel_category(col_rexport, "RExport", 'EXPORT', "enable_rexport",
-                                info_text="Locations:\n1. 3D View > side panel > RExport\n2. TopBar header > RExport\n3. Collection properties > RExport\n4. Scene properties > RExport",
-                                category_prop="category_rexport")
             
             # --- Group 3: EasyPBR Panel & Tools ---
             col.separator()

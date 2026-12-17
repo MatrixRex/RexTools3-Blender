@@ -17,8 +17,8 @@ __init__.py       bl_info, register/unregister, auto_load.init()
 auto_load.py      Dynamic discovery + topological sort for registration
 properties.py     All PropertyGroups + global PointerProperty registration
 operators/        49 files — business logic
-panels/           17 files — UI panels
-core/             theme.py, notify.py, fbx_utils.py
+panels/           16 files — UI panels
+core/             theme.py, notify.py
 ui/               Custom viewport overlay (GPU drawing, widget elements, manager)
 ```
 
@@ -39,7 +39,6 @@ ui/               Custom viewport overlay (GPU drawing, widget elements, manager
 | UI overlay      | Custom GPU overlay system in `ui/` — use `core/notify.py` (not `self.report()`)                                     |
 | Panel style     | Use `ui/utils.py` helpers: `draw_section()`, `draw_input_group()`, `draw_call_to_action()`                         |
 | Theme           | Single source in `core/theme.py` — never hardcode colors                                                                |
-| Monkey-patching | `fbx_utils.py` patches Blender's FBX exporter; always restores originals                                                 |
 | Blender API     | Contains version-gated logic (see `auto_load.get_dependency_from_annotation`). Prefer existing compatibility approaches. |
 | Icons           | Do not guess or hallucinate Blender icons. Pick only from the valid set defined in [.agent/allowed_icons.md](file:///e:/Nazmul/RexToolsBlender/.agent/allowed_icons.md). |
 | File Sizing & Refactor | Split new large/complex scripts. For existing scripts, ask before refactoring and run automated prechecks to verify functionality. |

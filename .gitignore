@@ -11,3 +11,7 @@ dist/
 
 # Agent scratch: benchmarks, test job logs, screenshots
 .agent/scratch/
+
+# Local animation test files and demo renders
+animtest.blend*
+.agent/idle_video/

@@ -111,7 +111,7 @@ def unregister_properties():
   - Install the add-on in Blender (use `Edit → Preferences → Add-ons → Install...` pointing to this folder or zip).
   - Enable the add-on and open `3D Viewport → Sidebar → RexTools3` to exercise panels and operators.
   - Save a `.blend` file when testing file-system operators (e.g., `rextools3.open_folder`).
-- **Automatic Blender Reload**: After completing any code changes or tasks, you MUST run `python .agent/scripts/reload_addon.py` from the workspace root to trigger Blender's addon reload. Tell the user that the reload was triggered.
+- **Automatic Blender Reload (Blender Lab MCP)**: After completing any code changes or tasks, you MUST run `python .agent/scripts/reload_addon.py` from the workspace root to reload RexTools3 via Blender Lab MCP (`127.0.0.1:9876`, null-byte-delimited JSON `{"type": "execute", "code": ..., "strict_json": true}\0`; falls back to VS Code's Flask server if MCP isn't listening). It reloads the RexTools add-on in place so the MCP server stays alive. Only report reload success when the script prints the reloaded module name; if it times out or fails, report the failure honestly.
 - Useful local commands (PowerShell):
 
 ```powershell

@@ -115,13 +115,13 @@ class MESH_OT_checker_dissolve(Operator):
         # === sequence ===
         # (optional) 1) ring from seed
         if not self.only_selected:
-            bpy.ops.mesh.loop_multi_select(ring=True)
+            bpy.ops.mesh.select_edge_ring_multi()
 
         # 2) checker deselect with our redo-able props
         bpy.ops.mesh.select_nth(skip=self.deselected, nth=self.selected, offset=self.offset)
 
         # 3) loop select (perpendicular)
-        bpy.ops.mesh.loop_multi_select(ring=False)
+        bpy.ops.mesh.select_edge_loop_multi()
 
         # 4) dissolve edges — with verts (matches regular dissolve)
         bpy.ops.mesh.dissolve_edges(use_verts=True, use_face_split=False)

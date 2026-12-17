@@ -15,14 +15,14 @@ class MESH_OT_subdivide_tube(bpy.types.Operator):
     def execute(self, context):
         # 1. Ring select
         try:
-            bpy.ops.mesh.loop_multi_select(ring=True)
+            bpy.ops.mesh.select_edge_ring_multi()
         except Exception as e:
             self.report({'ERROR'}, f"Ring select failed: {str(e)}")
             return {'CANCELLED'}
 
         # 2. Loop select (converts/adds loops based on the rings)
         try:
-            bpy.ops.mesh.loop_multi_select(ring=False)
+            bpy.ops.mesh.select_edge_loop_multi()
         except Exception as e:
             self.report({'ERROR'}, f"Loop select failed: {str(e)}")
             return {'CANCELLED'}

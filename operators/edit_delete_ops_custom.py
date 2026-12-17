@@ -18,9 +18,9 @@ class REXTOOLS3_OT_checker_dissolve(Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
-        bpy.ops.mesh.loop_multi_select(ring=True)
+        bpy.ops.mesh.select_edge_ring_multi()
         bpy.ops.mesh.select_nth(nth=1)
-        bpy.ops.mesh.loop_multi_select(ring=False)
+        bpy.ops.mesh.select_edge_loop_multi()
         bpy.ops.mesh.dissolve_edges()
         return {'FINISHED'}
 
@@ -33,7 +33,7 @@ class REXTOOLS3_OT_checker_dissolve_selected(Operator):
     def execute(self, context):
        
         bpy.ops.mesh.select_nth(skip=1)
-        bpy.ops.mesh.loop_multi_select(ring=False)
+        bpy.ops.mesh.select_edge_loop_multi()
         bpy.ops.mesh.dissolve_edges()
         return {'FINISHED'}
 
@@ -44,7 +44,7 @@ class REXTOOLS3_OT_loop_dissolve_ex(Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
-        bpy.ops.mesh.loop_multi_select(ring=False)
+        bpy.ops.mesh.select_edge_loop_multi()
         bpy.ops.mesh.dissolve_edges()
         return {'FINISHED'}
 
